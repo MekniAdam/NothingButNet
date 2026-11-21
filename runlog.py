@@ -18,6 +18,7 @@ Usage inside a training script:
 """
 
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -27,7 +28,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
-RUNS_DIR = ROOT / "runs"
+# NBN_RUNS_DIR lets a quick test write somewhere else, so it never mixes with real runs.
+RUNS_DIR = Path(os.environ.get("NBN_RUNS_DIR", ROOT / "runs"))
 
 
 class _Tee:
@@ -104,11 +106,16 @@ def start_run(name, params):
 
     log_file = open(run_dir / "log.txt", "w")
     sys.stdout = _Tee(sys.__stdout__, log_file)
-    print(f"run folder: {run_dir.relative_to(ROOT)}")
+    print(f"run folder: {_show(run_dir)}")
     return run_dir
 
 
 def save_metrics(run_dir, metrics):
     with open(run_dir / "metrics.json", "w") as f:
         json.dump(_to_jsonable(metrics), f, indent=2)
-    print(f"metrics saved to {(run_dir / 'metrics.json').relative_to(ROOT)}")
+    print(f"metrics saved to {_show(run_dir / 'metrics.json')}")
+
+
+def _show(path):
+    """Path relative to the project when it is inside it, else the full path."""
+    return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path

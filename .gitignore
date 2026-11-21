@@ -16,3 +16,9 @@ runs/**/*.pkl
 
 # Secrets (API keys)
 .env
+
+# Local editor/design tool files
+.claude/
+.impeccable/
+DESIGN.md
+PRODUCT.md

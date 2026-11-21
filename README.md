@@ -44,6 +44,13 @@ NothingButNet/
 ├── eda.py             # data exploration plots              -> figures/
 ├── log_lines.py       # daily logger for real prop lines    -> data/lines/
 ├── match_lines.py     # logged lines -> one line per player-game (PLAYER_ID, GAME_ID, fair P(over))
+├── availability.py    # injury / availability features (teammates out, games missed)
+├── news.py            # GDELT headlines before tip-off -> DistilBERT news features
+├── temperature_window.py  # controlled σ-temperature arms on recent games (base / injury / news)
+├── compare_arms.py    # side-by-side table of lstm.py arms (base vs +injury)
+├── predict.py         # live inference: both models for any player-game (played or upcoming)
+├── app.py             # local UI server (python app.py -> http://127.0.0.1:8000)
+├── ui/                # the UI page: index.html, styles.css, app.js
 ├── runlog.py          # helper: one folder per run (params, log, metrics, plots)
 ├── figures/           # EDA plots
 ├── split.py           # ONE shared definition of the split, features and row filter
@@ -204,6 +211,67 @@ Only the **last snapshot before tip-off** is used for each game. Outputs (not co
 - `data/lines/book_lines.csv`: one main line per bookmaker × player × game
 - `data/lines/consensus_lines.csv`: one line per player × game, with `PTS` and `result` (over / under / push) once the game is in the box scores. Players who didn't play stay empty.
 
+### Temperature arms: injury and news on σ
+
+Both arms multiply the LSTM's σ by a learned **temperature** `T = exp(g(features))`. The head `g` starts at 0, so T = 1 and each arm begins as the base model. The features feed only T, never μ directly, and nothing else changes between arms: same rows, seed, weight initialisation and batch order. `python lstm.py` with no `--arm` gives exactly the same numbers as before.
+
+**Injury arm (full history).** nba_api has no injury reports, so `availability.py` infers availability from earlier box scores only:
+
+| Feature | Meaning |
+|---|---|
+| `OWN_MISSED` | Team games the player missed right before this one (capped at 10) |
+| `MATES_OUT` | Rotation teammates (5+ of the last 10 games, 15+ min) who missed the team's previous game |
+| `MATES_OUT_MIN` | Their combined minutes per game |
+
+```bash
+python availability.py          # how often each feature is non-zero, spread by group
+python lstm.py --arm injury     # -> runs/<time>_lstm_injury/, models/lstm_injury.pt
+python lstm.py                  # base arm again (now also reports metrics by availability)
+python compare_arms.py          # base vs +injury: overall, by tier, by availability
+```
+
+Limits: missing the previous game is a proxy, so rest days and coach's decisions look like injuries (for example, starters resting in the last regular-season game). A player hurt in a game he still played in is not caught.
+
+**News arm (recent games only).** GDELT's free API only searches about the last 3 months and allows one request every 5 seconds, so no news exists for the 2016–24 training seasons. The news arm is run in `temperature_window.py` instead:
+- Every arm starts from the same frozen base LSTM (`models/lstm.pt`), on the same current-season games.
+- Only a small temperature head is fit, on games before a cutoff date. Arms are scored on games after it.
+- The arms are base, injury, news and injury+news.
+- μ is shared, so MAE and the over/under pick are identical across arms. Only the calibration metrics can differ: NLL, ECE, and log loss and Brier against settled real lines and the market.
+
+```bash
+python news.py fetch            # headlines 24 h before each tip-off (stops 30 min before); daily, next to log_lines.py
+python news.py build            # DistilBERT embeddings (first run downloads ~265 MB) + per-game features
+python temperature_window.py    # -> runs/<time>_temp_window/  (--cutoff YYYY-MM-DD to set the split)
+```
+
+News features: number of articles (log), headlines naming the player, those that also use an injury word, and the top 8 principal components of the averaged DistilBERT headline embedding. The components are fit on the fit games only. Articles GDELT first saw after tip-off are dropped.
+
+> **Split note:** these recent games fall in `split.py`'s *test* seasons (2025-26 onward), because no older news exists. Agree as a team how to report this, for example by treating the window after the cutoff as this experiment's held-out set and evaluating it once.
+
+Quick tests can write elsewhere so they never mix with real results: `NBN_RUNS_DIR`, `NBN_MODEL_DIR` and `NBN_NEWS_DIR` override `runs/`, `models/` and `data/news/`.
+
+### Live demo UI
+
+```bash
+python app.py          # then open http://127.0.0.1:8000   (--open opens it for you)
+```
+
+It needs no extra packages: the server is Python's built-in `http.server`. On start-up it loads `models/` and predicts every game in the feature table once, which takes a few seconds. It has four tabs:
+
+| Tab | Shows | Source |
+|---|---|---|
+| Predict | Pick a player and game. Both models' points distribution as a strip of point cells, P(over/under), μ and σ. Drag the line to update the probabilities live. | `predict.py` (live model call) |
+| Bets | Every logged consensus line: market fair P(over), each model's P(over), the LSTM's call, its edge vs the market, and the result once the game is played | `data/lines/consensus_lines.csv` + live predictions |
+| Runs | Validation metrics, learning curve, by-tier table and run record for each run folder. Also a live calibration (reliability) diagram and σ by scoring level, computed from the current weights on 2024-25 | `runs/*/` + `predict.py` |
+| Pipeline | Each pipeline step checked against the files on disk (built / missing / planned), plus the EDA plots | `data/`, `runs/`, `figures/` |
+
+For upcoming games, `predict.py` rebuilds the model inputs the same way `build_teams.py` does, using only games before tip-off. To check that this rebuild matches the feature table:
+
+```bash
+python predict.py --check                       # rebuild 200 played val games as if upcoming, compare
+python predict.py "Brandon Miller" --line 20.5  # one prediction in the terminal
+```
+
 ### Data split (by season, no look-ahead)
 
 | Split | Seasons | Used for |
@@ -244,11 +312,11 @@ runs/2026-11-20_18-06-40_lstm/
 - [x] Daily logger for real prop lines (`log_lines.py`, The Odds API)
 - [x] Matching logged lines to games, players and box scores (`match_lines.py`)
 - [ ] Logger running every day
-- [ ] Injury "temperature" on σ
-- [ ] News "temperature" on σ (GDELT headlines + DistilBERT)
-- [ ] Controlled experiment: base vs. +injuries vs. +news
+- [ ] Injury "temperature" on σ: code ready (`lstm.py --arm injury`), full run pending
+- [ ] News "temperature" on σ (GDELT headlines + DistilBERT): code ready (`news.py`), headlines not fetched yet
+- [ ] Controlled experiment: base vs. +injuries vs. +news: code ready (`temperature_window.py`, `compare_arms.py`)
 - [ ] Final evaluation on the test seasons
-- [ ] Live demo / inference script
+- [x] Live demo / inference script (`app.py`, `predict.py`)
 
 ---
 
