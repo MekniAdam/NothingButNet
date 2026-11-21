@@ -43,6 +43,7 @@ NothingButNet/
 ├── lstm.py            # 4. LSTM with mean + sigma head     -> runs/, models/
 ├── eda.py             # data exploration plots              -> figures/
 ├── log_lines.py       # daily logger for real prop lines    -> data/lines/
+├── match_lines.py     # logged lines -> one line per player-game (PLAYER_ID, GAME_ID, fair P(over))
 ├── runlog.py          # helper: one folder per run (params, log, metrics, plots)
 ├── figures/           # EDA plots
 ├── split.py           # ONE shared definition of the split, features and row filter
@@ -181,6 +182,28 @@ python log_lines.py             # download player-points lines (~1 credit per ga
 
 Each run saves the raw API responses to `data/lines/raw/` and appends one row per player × bookmaker × Over/Under to `data/lines/player_points_lines.csv`. One run per day fits in the free credits; the script prints how many are left. Like the rest of `data/`, these files are not committed, so whoever runs the logger should back them up.
 
+### Matching logged lines to players and games
+
+```bash
+python setup_data.py    # refresh box scores, so finished games get their actual points
+python match_lines.py
+```
+
+`match_lines.py` turns the raw logged rows into lines the models can be scored against:
+
+| Step | How |
+|---|---|
+| Game → `GAME_ID` | Home/away team names and tip-off time matched to the NBA schedule |
+| Player → `PLAYER_ID` | Names normalized (lowercase, no accents, no "Jr."), looked up among the two teams' players first. Names it can't match go to `data/lines/unmatched_names.csv`; add them to `ALIASES` at the top of the script |
+| Main line | Books often post several (alternate) lines per player. The **main** line is the one whose Over and Under prices are closest to even |
+| Fair P(over) | Over and Under implied probabilities add up to more than 1 (the bookmaker's margin, "vig"). Dividing each by their sum gives the market's fair probability |
+| Consensus | Median main line across books, the average fair P(over) of the books at that line, and the best Over/Under prices available |
+
+Only the **last snapshot before tip-off** is used for each game. Outputs (not committed):
+
+- `data/lines/book_lines.csv`: one main line per bookmaker × player × game
+- `data/lines/consensus_lines.csv`: one line per player × game, with `PTS` and `result` (over / under / push) once the game is in the box scores. Players who didn't play stay empty.
+
 ### Data split (by season, no look-ahead)
 
 | Split | Seasons | Used for |
@@ -219,7 +242,8 @@ runs/2026-11-20_18-06-40_lstm/
 - [x] Run folders and learning curve
 - [x] Data exploration plots (`eda.py`)
 - [x] Daily logger for real prop lines (`log_lines.py`, The Odds API)
-- [ ] Logger running every day, plus matching logged lines to box scores (player names → `PLAYER_ID`)
+- [x] Matching logged lines to games, players and box scores (`match_lines.py`)
+- [ ] Logger running every day
 - [ ] Injury "temperature" on σ
 - [ ] News "temperature" on σ (GDELT headlines + DistilBERT)
 - [ ] Controlled experiment: base vs. +injuries vs. +news
