@@ -19,6 +19,8 @@ Endpoints (GET, JSON unless noted):
   /api/runs                        every run folder (params + metrics + history)
   /api/calibration                 reliability table on the validation season
   /api/sigma                       LSTM sigma by scoring level vs the fixed sigma
+  /api/suggest?model=blend         model-ranked bets per book (suggest.py)
+  /api/experimental                experimental P(over) variants vs the originals (experimental.py)
   /files/<figures|runs>/...        images from figures/ and runs/ (read-only)
 """
 
@@ -235,6 +237,12 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(UI_DIR), **kw)
 
+    def end_headers(self):
+        # Always revalidate ui/ files, so an edited app.js isn't served from the browser cache
+        if not self.path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def log_message(self, fmt, *args):            # only log API calls
         if "/api/" in str(args[0] if args else "") or (args and str(args[0]).isdigit()):
             super().log_message(fmt, *args)
@@ -283,6 +291,13 @@ class Handler(SimpleHTTPRequestHandler):
             return cached("calibration", p.calibration)
         if name == "sigma":
             return cached("sigma", p.sigma_vs_form)
+        if name == "suggest":
+            from suggest import view_suggestions
+            model = q.get("model", "blend")
+            return cached(f"suggest-{model}", lambda: view_suggestions(cached("bets", view_bets), p, ROOT, model))
+        if name == "experimental":
+            from experimental import build
+            return cached("experimental", lambda: build(cached("bets", view_bets), p))
         raise KeyError(f"no endpoint /api/{name}")
 
     def serve_file(self, rel):

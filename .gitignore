@@ -17,6 +17,9 @@ runs/**/*.pkl
 # Secrets (API keys)
 .env
 
+# daily.py output
+logs/
+
 # Local editor/design tool files
 .claude/
 .impeccable/

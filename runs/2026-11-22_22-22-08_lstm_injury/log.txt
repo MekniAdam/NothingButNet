@@ -1,0 +1,59 @@
+run folder: runs/2026-11-22_22-22-08_lstm_injury
+device: cpu
+arm: injury   temperature inputs: ['OWN_MISSED', 'MATES_OUT', 'MATES_OUT_MIN']
+train rows: 206,237   val rows: 26,882
+parameters: 79,059
+
+epoch  1  train loss 0.0865  val NLL 3.1608
+epoch  2  train loss 0.0649  val NLL 3.1594
+epoch  3  train loss 0.0629  val NLL 3.1600
+epoch  4  train loss 0.0609  val NLL 3.1609
+epoch  5  train loss 0.0596  val NLL 3.1579
+epoch  6  train loss 0.0589  val NLL 3.1552
+epoch  7  train loss 0.0580  val NLL 3.1608
+epoch  8  train loss 0.0576  val NLL 3.1566
+epoch  9  train loss 0.0571  val NLL 3.1583
+early stopping (val NLL stopped improving)
+
+Validation (2024-25):
+linear regression      MAE= 4.66  NLL=3.224  hit= 55.2%  ECE=0.049
+LSTM +injury           MAE= 4.61  NLL=3.155  hit= 56.5%  ECE=0.049
+
+By player type:
+  low scorers (<10)  (14,666 rows)
+    linear regression  MAE= 3.83  NLL=3.055  hit= 54.2%  ECE=0.069
+    LSTM +injury       MAE= 3.77  NLL=2.980  hit= 55.7%  ECE=0.075
+  mid (10-20)  (9,079 rows)
+    linear regression  MAE= 5.35  NLL=3.340  hit= 55.5%  ECE=0.036
+    LSTM +injury       MAE= 5.30  NLL=3.309  hit= 57.0%  ECE=0.023
+  high scorers (>20)  (3,137 rows)
+    linear regression  MAE= 6.51  NLL=3.676  hit= 58.6%  ECE=0.019
+    LSTM +injury       MAE= 6.50  NLL=3.528  hit= 58.7%  ECE=0.010
+
+LSTM sigma (points):
+  low scorers (<10)    median sigma = 4.92
+  mid (10-20)          median sigma = 6.39
+  high scorers (>20)   median sigma = 8.08
+
+By availability:
+  no rotation teammate out  (9,415 rows)
+    linear regression  MAE= 4.56  NLL=3.201  hit= 54.9%  ECE=0.068
+    LSTM +injury       MAE= 4.50  NLL=3.134  hit= 56.0%  ECE=0.061
+  1 teammate out  (8,914 rows)
+    linear regression  MAE= 4.64  NLL=3.219  hit= 54.4%  ECE=0.046
+    LSTM +injury       MAE= 4.61  NLL=3.150  hit= 55.7%  ECE=0.045
+  2+ teammates out  (8,553 rows)
+    linear regression  MAE= 4.78  NLL=3.253  hit= 56.2%  ECE=0.033
+    LSTM +injury       MAE= 4.72  NLL=3.183  hit= 57.9%  ECE=0.040
+  back from 1+ missed games  (3,685 rows)
+    linear regression  MAE= 3.75  NLL=3.063  hit= 55.5%  ECE=0.078
+    LSTM +injury       MAE= 3.70  NLL=2.955  hit= 57.0%  ECE=0.086
+
+Learned sigma temperature T (1 = no change):
+  no rotation teammate out     median 0.951   90th pct 0.951
+  1 teammate out               median 0.978   90th pct 0.995
+  2+ teammates out             median 1.004   90th pct 1.038
+  back from 1+ missed games    median 0.961   90th pct 1.018
+metrics saved to runs/2026-11-22_22-22-08_lstm_injury/metrics.json
+learning curve saved to 2026-11-22_22-22-08_lstm_injury/learning_curve.png
+saved to /Users/mek/Documents/Deep learning/NothingButNet/models/lstm_injury.pt

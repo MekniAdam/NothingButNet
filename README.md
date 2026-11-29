@@ -42,6 +42,9 @@ NothingButNet/
 ├── baseline.py        # 3. linear regression + fixed sigma -> runs/, models/
 ├── lstm.py            # 4. LSTM with mean + sigma head     -> runs/, models/
 ├── eda.py             # data exploration plots              -> figures/
+├── daily.py           # daily routine: box scores, features, match lines, log lines, news
+├── experimental.py    # experimental P(over) variants (calibrated σ, market blend) vs the originals
+├── suggest.py         # model-ranked bets: each book's price vs a model's P(over), with the settled record
 ├── log_lines.py       # daily logger for real prop lines    -> data/lines/
 ├── match_lines.py     # logged lines -> one line per player-game (PLAYER_ID, GAME_ID, fair P(over))
 ├── availability.py    # injury / availability features (teammates out, games missed)
@@ -173,6 +176,18 @@ Saves six plots and a text summary to `figures/`:
 | `eda_6_missing_values.png` | Missing values per feature |
 
 All plots except the first use **training seasons only**, so validation and test data never influence modelling choices.
+
+### Daily routine (one command)
+
+`daily.py` runs the daily steps in order: new box scores (`setup_data.py`), features (`build_teams.py`), settling logged lines (`match_lines.py`), today's lines (`log_lines.py`) and headlines (`news.py fetch`). Run it once a day, a few hours before the first tip-off:
+
+```bash
+python daily.py                 # the full routine
+python daily.py --dry-run       # list today's games without spending credits, no news
+python daily.py --skip-news     # everything except the GDELT fetch
+```
+
+A failed step doesn't stop the others, so today's lines still get logged if NBA.com or GDELT is down. `log_lines.py` is skipped if lines were already logged today (`--force-lines` to override). Output goes to `logs/daily_<date>_<time>.txt`.
 
 ### Logging real prop lines (daily)
 

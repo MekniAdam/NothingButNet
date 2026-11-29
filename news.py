@@ -11,7 +11,8 @@ instead of lstm.py.
 
 fetch: for each game and each team, asks GDELT for English articles mentioning
   the team name (e.g. "Charlotte Hornets") from the 24 h before tip-off, up to
-  30 min before. Waits 6 s between requests. Raw JSON is saved to
+  30 min before. Waits at least 6 s between requests, longer after GDELT
+  refuses one, and stops cleanly if it keeps refusing. Raw JSON is saved to
   data/news/raw/<GAME_ID>_<TEAM>.json. Finished games are skipped on re-runs,
   so it can run daily alongside log_lines.py (about 1 minute per 5 games).
 build: embeds each headline with DistilBERT (mean of the last hidden layer,
@@ -49,8 +50,11 @@ GDELT = "https://api.gdeltproject.org/api/v2/doc/doc"
 LOOKBACK_H = 24          # headlines from the 24 h before tip-off ...
 CUTOFF_MIN = 30          # ... ending 30 min before tip-off
 WINDOW_DAYS = 85         # GDELT DOC searches ~3 months back; stay inside it
-PAUSE_S = 6              # GDELT asks for at most one request every 5 s
-MAX_RECORDS = 75
+PAUSE_S = 6              # GDELT asks for at most one request every 5 s ...
+MAX_PAUSE_S = 120        # ... but in practice refuses much more, so the pause grows after refusals
+RETRY_WAITS = [30, 60, 120, 240, 300, 300]   # waits after a refusal (~17 min total), then stop
+MAX_RECORDS = 250        # the most GDELT's DOC API returns per request
+KEEP_GOING_WAIT_S = 900  # with --keep-going: rest this long after GDELT keeps refusing, then retry
 MODEL_NAME = "distilbert-base-uncased"
 EMB_DIM = 768
 
@@ -91,22 +95,30 @@ def normalize(text):
     return re.sub(r"[^a-z0-9 ]", " ", text.lower())
 
 
+class GdeltRefused(Exception):
+    pass
+
+
 def query_gdelt(phrase, start, end, session):
-    """One GDELT DOC request. Returns the article list (possibly empty)."""
+    """One GDELT DOC request. Returns (articles, how many times it was refused first)."""
+    import requests
     params = {"query": f'"{phrase}" sourcelang:english', "mode": "artlist", "format": "json",
               "maxrecords": MAX_RECORDS, "sort": "datedesc",
               "startdatetime": gdelt_time(start), "enddatetime": gdelt_time(end)}
-    for attempt in range(6):
-        r = session.get(GDELT, params=params, timeout=60)
-        text = r.text.strip()
-        if r.ok and text.startswith("{"):
-            return json.loads(text).get("articles", [])
-        if r.ok and not text:                       # GDELT answers empty for zero results
-            return []
-        wait = PAUSE_S * (attempt + 2)               # rate-limited or hiccup: back off
+    for refusals, wait in enumerate(RETRY_WAITS + [None]):
+        try:
+            r = session.get(GDELT, params=params, timeout=60)
+            text = r.text.strip()
+            if r.ok and text.startswith("{"):
+                return json.loads(text).get("articles", []), refusals
+            if r.ok and not text:                   # GDELT answers empty for zero results
+                return [], refusals
+        except (requests.RequestException, json.JSONDecodeError) as e:
+            text = f"{type(e).__name__}: {e}"
+        if wait is None:
+            raise GdeltRefused(text[:80])
         print(f"    GDELT said: {text[:80]!r}; waiting {wait}s")
         time.sleep(wait)
-    raise RuntimeError(f"GDELT kept refusing the request for {phrase!r}")
 
 
 def fetch(args):
@@ -124,6 +136,7 @@ def fetch(args):
     session = requests.Session()
     session.headers["User-Agent"] = "NothingButNet course project (research use)"
     done = skipped = 0
+    pause = PAUSE_S
     for _, r in todo.iterrows():
         path = RAW_DIR / f"{r['GAME_ID']}_{r['TRICODE']}.json"
         end_wanted = r["TIPOFF"] - timedelta(minutes=CUTOFF_MIN)
@@ -136,17 +149,35 @@ def fetch(args):
         start = r["TIPOFF"] - timedelta(hours=LOOKBACK_H)
         if end <= start:
             continue
-        arts = query_gdelt(r["PHRASE"], start, end, session)
+        arts = None
+        while arts is None:
+            try:
+                arts, refusals = query_gdelt(r["PHRASE"], start, end, session)
+            except GdeltRefused as e:
+                if not args.keep_going:
+                    print(f"GDELT kept refusing for ~17 min ({e}). Stopping here; saved games are kept, "
+                          f"so run it again later to continue.")
+                    break
+                print(f"GDELT kept refusing for ~17 min ({e}). Sleeping {KEEP_GOING_WAIT_S // 60} min, "
+                      f"then trying again ({datetime.now():%H:%M})")
+                time.sleep(KEEP_GOING_WAIT_S)
+                session = requests.Session()
+                session.headers["User-Agent"] = "NothingButNet course project (research use)"
+        if arts is None:
+            break
+        # Refused first: slow down. Went straight through: speed back up a little.
+        pause = min(pause * 2, MAX_PAUSE_S) if refusals else max(PAUSE_S, pause * 0.8)
         path.write_text(json.dumps({
             "GAME_ID": r["GAME_ID"], "TEAM_ID": int(r["TEAM_ID"]), "TRICODE": r["TRICODE"],
             "phrase": r["PHRASE"], "tipoff": r["TIPOFF"].isoformat(),
             "window_start": start.isoformat(), "window_end": end.isoformat(),
             "fetched_at": now.isoformat(), "articles": arts}))
         done += 1
-        print(f"  {r['TIPOFF']:%Y-%m-%d} {r['TRICODE']:<3} {len(arts):3d} articles")
+        print(f"  {r['TIPOFF']:%Y-%m-%d} {r['TRICODE']:<3} {len(arts):3d} articles"
+              f"   (next request in {pause:.0f}s)")
         if args.limit and done >= args.limit:
             break
-        time.sleep(PAUSE_S)
+        time.sleep(pause)
     print(f"fetched {done}, already complete {skipped}; raw files in {RAW_DIR}")
 
 
@@ -260,6 +291,8 @@ def main():
     f.add_argument("--since", help="first game date (default: GDELT's ~3-month window)")
     f.add_argument("--ahead-hours", type=float, default=24, help="also fetch games tipping off this soon")
     f.add_argument("--limit", type=int, default=0, help="stop after this many requests (testing)")
+    f.add_argument("--keep-going", action="store_true",
+                   help="never give up on refusals: rest 15 min and retry until every game is fetched")
     sub.add_parser("build", help="embed headlines and build per-game features")
     args = ap.parse_args()
     {"fetch": fetch, "build": build}[args.cmd](args)
