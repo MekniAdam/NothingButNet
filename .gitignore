@@ -21,7 +21,6 @@ runs/**/*.pkl
 logs/
 
 # Local editor/design tool files
-.claude/
 .impeccable/
 DESIGN.md
 PRODUCT.md
