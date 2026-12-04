@@ -25,6 +25,20 @@ Writes: runs/<time>_lstm/ or runs/<time>_lstm_<arm>/, models/lstm.pt or models/l
 Run from the project root (same folder as baseline.py):
     python lstm.py                 # base arm
     python lstm.py --arm injury    # + injury temperature on sigma
+
+Tuning options (defaults = the settings above, so plain `python lstm.py` is unchanged):
+    --features plus     extra inputs from extra_features.py (usage share, 3PA, assists,
+                        turnovers, +/-, season averages, teammates out feeding mu)
+    --features plus2    plus + the absent teammates' usage share and points
+    --seq-len N  --hidden N  --layers N  --dropout X  --lr X  --weight-decay X
+    --patience N        early-stopping patience (epochs)
+    --scheduler         halve the learning rate when val NLL stops improving
+    --dist log          model log(1 + points) as a Gaussian (skewed in points, never < 0);
+                        val NLL is converted back to points, so it is comparable
+    --tag NAME          names the run folder and the weights: models/lstm_NAME.pt.
+                        Any non-default setting without --tag uses the tag "custom",
+                        so models/lstm.pt (used by the app) is never overwritten by tuning.
+    sweep.py runs many of these and ensemble.py combines several seeds.
 """
 
 import argparse
@@ -62,10 +76,16 @@ CTX_COLS = [            # known before tonight's tip-off
     "OPP_PTS_ALLOWED_ROLL10", "OPP_PACE_ROLL10", "OPP_DEF_RTG_ROLL10",
 ]
 HIDDEN = 128
+DROPOUT = 0.1
 BATCH = 512
 LR = 1e-3
 MAX_EPOCHS = 30
 PATIENCE = 3            # stop if val NLL doesn't improve for this many epochs
+
+from extra_features import CTX_EXTRA, CTX_EXTRA2, SEQ_EXTRA, add_extra_features   # noqa: E402
+FEATURE_SETS = {"base": (SEQ_COLS, CTX_COLS),
+                "plus": (SEQ_COLS + SEQ_EXTRA, CTX_COLS + CTX_EXTRA),
+                "plus2": (SEQ_COLS + SEQ_EXTRA, CTX_COLS + CTX_EXTRA2)}
 
 # Inputs of the sigma temperature, per arm. Only these differ between arms.
 ARMS = {"base": [], "injury": INJURY_COLS}
@@ -73,15 +93,16 @@ TEMP_CLAMP = 1.5        # log-temperature limited to [-1.5, 1.5] -> T in [0.22, 
 
 
 # ------------------------------------------------------------------ data
-def build_sequences(df):
+def build_sequences(df, cols=None, seq_len=None):
     """For every row, stack the player's previous SEQ_LEN games -> (rows, SEQ_LEN, cols).
 
     shift(k) = the game k games ago for the same player, so tonight's game is never
     included (no leakage). Players with fewer than SEQ_LEN past games get NaN at the
     front, which becomes zero padding plus a mask channel saying 'no game here'.
     """
-    g = df.groupby("PLAYER_ID")[SEQ_COLS]
-    lags = [g.shift(k).to_numpy(dtype=np.float32) for k in range(SEQ_LEN, 0, -1)]
+    cols, seq_len = cols or SEQ_COLS, seq_len or SEQ_LEN
+    g = df.groupby("PLAYER_ID")[cols]
+    lags = [g.shift(k).to_numpy(dtype=np.float32) for k in range(seq_len, 0, -1)]
     return np.stack(lags, axis=1)          # oldest game first, most recent last
 
 
@@ -90,7 +111,8 @@ def scale(arr, mean, std):
     return np.nan_to_num(out, nan=0.0).astype(np.float32)   # missing -> average (0)
 
 
-def prepare(df, temp_cols=()):
+def prepare(df, temp_cols=(), seq_cols=None, ctx_cols=None, seq_len=None, dist="gaussian"):
+    seq_cols, ctx_cols = seq_cols or SEQ_COLS, ctx_cols or CTX_COLS
     df = df.sort_values(["PLAYER_ID", "GAME_DATE"]).reset_index(drop=True)
     df["GAMES_PLAYED_LOG"] = np.log1p(df["GAMES_PLAYED"])
     # Availability columns are always added since every arm reports metrics by
@@ -99,7 +121,7 @@ def prepare(df, temp_cols=()):
     if "MATES_OUT" not in df.columns:
         df = add_availability(df)
 
-    seq_raw = build_sequences(df)          # built on ALL rows so history is complete
+    seq_raw = build_sequences(df, seq_cols, seq_len)   # built on ALL rows so history is complete
     has_game = ~np.isnan(seq_raw[:, :, :1])                   # (rows, SEQ_LEN, 1)
 
     # Same rows as the baseline: usable rows of each split (see split.py).
@@ -108,16 +130,18 @@ def prepare(df, temp_cols=()):
     train_m, val_m = masks["train"], masks["val"]
 
     # --- scaling statistics from TRAIN rows only
-    seq_mean = np.nanmean(df.loc[train_m, SEQ_COLS].to_numpy(float), axis=0)
-    seq_std = np.nanstd(df.loc[train_m, SEQ_COLS].to_numpy(float), axis=0) + 1e-6
-    ctx_mean = df.loc[train_m, CTX_COLS].mean().to_numpy()
-    ctx_std = df.loc[train_m, CTX_COLS].std().to_numpy() + 1e-6
-    y_mean = df.loc[train_m, TARGET].mean()
-    y_std = df.loc[train_m, TARGET].std()
+    seq_mean = np.nanmean(df.loc[train_m, seq_cols].to_numpy(float), axis=0)
+    seq_std = np.nanstd(df.loc[train_m, seq_cols].to_numpy(float), axis=0) + 1e-6
+    ctx_mean = df.loc[train_m, ctx_cols].mean().to_numpy()
+    ctx_std = df.loc[train_m, ctx_cols].std().to_numpy() + 1e-6
+    # --dist log: the model works on log(1 + points); y is still returned in points
+    target = np.log1p(df[TARGET]) if dist == "log" else df[TARGET]
+    y_mean = target[train_m].mean()
+    y_std = target[train_m].std()
 
     seq = np.concatenate([scale(seq_raw, seq_mean, seq_std),
                           has_game.astype(np.float32)], axis=2)
-    ctx = scale(df[CTX_COLS].to_numpy(float), ctx_mean, ctx_std)
+    ctx = scale(df[ctx_cols].to_numpy(float), ctx_mean, ctx_std)
     y = df[TARGET].to_numpy(dtype=np.float32)
 
     stats = dict(seq_mean=seq_mean, seq_std=seq_std, ctx_mean=ctx_mean,
@@ -134,11 +158,12 @@ def prepare(df, temp_cols=()):
 
 # ------------------------------------------------------------------ model
 class PropLSTM(nn.Module):
-    def __init__(self, n_seq, n_ctx, hidden=HIDDEN, n_temp=0):
+    def __init__(self, n_seq, n_ctx, hidden=HIDDEN, n_temp=0, dropout=DROPOUT, layers=1):
         super().__init__()
-        self.lstm = nn.LSTM(n_seq, hidden, batch_first=True)
+        self.lstm = nn.LSTM(n_seq, hidden, num_layers=layers, batch_first=True,
+                            dropout=dropout if layers > 1 else 0.0)
         self.head = nn.Sequential(
-            nn.Linear(hidden + n_ctx, 64), nn.ReLU(), nn.Dropout(0.1),
+            nn.Linear(hidden + n_ctx, 64), nn.ReLU(), nn.Dropout(dropout),
             nn.Linear(64, 2),                     # -> [mu, raw_sigma]
         )
         self.n_temp = n_temp
@@ -186,12 +211,39 @@ def predict(model, seq, ctx, stats, device, temp=None):
     return mu, sigma
 
 
+def nll_points(y, mu, sigma, dist="gaussian"):
+    """Mean NLL in POINTS. For --dist log, mu/sigma are on log(1 + points); the
+    density in points is N(log1p(y)) / (1 + y), hence the + log1p(y) term."""
+    if dist == "log":
+        z = np.log1p(y)
+        return float(np.mean(np.log(sigma) + 0.5 * ((z - mu) / sigma) ** 2
+                             + 0.5 * np.log(2 * np.pi) + z))
+    return float(np.mean(np.log(sigma) + 0.5 * ((y - mu) / sigma) ** 2 + 0.5 * np.log(2 * np.pi)))
+
+
+def evaluate_log(name, y, mu, sigma, line):
+    """Same metrics as baseline.evaluate, for a Gaussian on log(1 + points).
+    MAE uses the median in points, expm1(mu)."""
+    from scipy.stats import norm
+    mae = np.mean(np.abs(y - np.expm1(mu)))
+    nll = nll_points(y, mu, sigma, "log")
+    p_over = 1 - norm.cdf((np.log1p(line) - mu) / sigma)
+    went_over, no_push = (y > line).astype(int), y != line
+    hit_rate = np.mean((p_over > 0.5)[no_push] == went_over[no_push].astype(bool))
+    which_bin = np.clip(np.digitize(p_over[no_push], np.linspace(0, 1, 11)) - 1, 0, 9)
+    ece = sum((which_bin == b).mean() * abs(p_over[no_push][which_bin == b].mean()
+                                            - went_over[no_push][which_bin == b].mean())
+              for b in range(10) if (which_bin == b).any())
+    print(f"{name:<22} MAE={mae:5.2f}  NLL={nll:5.3f}  hit={hit_rate:6.1%}  ECE={ece:.3f}")
+    return {"mae": mae, "nll": nll, "hit_rate": hit_rate, "ece": ece}
+
+
 # ------------------------------------------------------------------ main
-def save_checkpoint(model, stats, path, temp_cols=()):
+def save_checkpoint(model, stats, path, temp_cols=(), cfg=None):
     """Weights + scaling stats + settings: everything needed to predict later."""
+    cfg = cfg or dict(SEQ_LEN=SEQ_LEN, SEQ_COLS=SEQ_COLS, CTX_COLS=CTX_COLS, HIDDEN=HIDDEN)
     torch.save({"state_dict": model.state_dict(), "stats": stats,
-                "config": dict(SEQ_LEN=SEQ_LEN, SEQ_COLS=SEQ_COLS, CTX_COLS=CTX_COLS,
-                               HIDDEN=HIDDEN, TEMP_COLS=list(temp_cols))},
+                "config": dict(cfg, TEMP_COLS=list(temp_cols))},
                path)
 
 
@@ -224,19 +276,45 @@ def parse_args():
                         help="maximum epochs (early stopping may end sooner)")
     parser.add_argument("--arm", choices=list(ARMS), default="base",
                         help="experiment arm: what drives the sigma temperature (default: base, none)")
-    return parser.parse_args()
+    parser.add_argument("--features", choices=list(FEATURE_SETS), default="base")
+    parser.add_argument("--seq-len", type=int, default=SEQ_LEN)
+    parser.add_argument("--hidden", type=int, default=HIDDEN)
+    parser.add_argument("--layers", type=int, default=1)
+    parser.add_argument("--dropout", type=float, default=DROPOUT)
+    parser.add_argument("--lr", type=float, default=LR)
+    parser.add_argument("--weight-decay", type=float, default=0.0)
+    parser.add_argument("--patience", type=int, default=PATIENCE)
+    parser.add_argument("--scheduler", action="store_true",
+                        help="halve the learning rate when val NLL stops improving")
+    parser.add_argument("--dist", choices=["gaussian", "log"], default="gaussian")
+    parser.add_argument("--tag", help="name for the run folder and models/lstm_<tag>.pt")
+    args = parser.parse_args()
+    tuned = (args.features != "base" or args.seq_len != SEQ_LEN or args.hidden != HIDDEN
+             or args.layers != 1 or args.dropout != DROPOUT or args.lr != LR
+             or args.weight_decay != 0.0 or args.patience != PATIENCE or args.scheduler
+             or args.dist != "gaussian")
+    if tuned and not args.tag:
+        args.tag = "custom"          # never overwrite models/lstm.pt with a tuning run
+    return args
 
 
 def main():
     args = parse_args()
     temp_cols = ARMS[args.arm]
     run_name = "lstm" if args.arm == "base" else f"lstm_{args.arm}"
+    if args.tag:
+        run_name += f"_{args.tag}"
     model_label = "LSTM" if args.arm == "base" else f"LSTM +{args.arm}"
+    seq_cols, ctx_cols = FEATURE_SETS[args.features]
+    cfg = dict(SEQ_LEN=args.seq_len, SEQ_COLS=seq_cols, CTX_COLS=ctx_cols, HIDDEN=args.hidden,
+               LAYERS=args.layers, DROPOUT=args.dropout, DIST=args.dist, FEATURES=args.features)
     # Run folder: params.json + log.txt + metrics.json + history.csv + plots (see runlog.py)
     run_dir = start_run(run_name, {
-        "SEQ_LEN": SEQ_LEN, "SEQ_COLS": SEQ_COLS, "CTX_COLS": CTX_COLS,
-        "HIDDEN": HIDDEN, "BATCH": BATCH, "LR": LR, "MAX_EPOCHS": args.epochs,
-        "PATIENCE": PATIENCE, "seed": args.seed, "frac": args.frac,
+        "SEQ_LEN": args.seq_len, "SEQ_COLS": seq_cols, "CTX_COLS": ctx_cols,
+        "HIDDEN": args.hidden, "LAYERS": args.layers, "DROPOUT": args.dropout,
+        "BATCH": BATCH, "LR": args.lr, "WEIGHT_DECAY": args.weight_decay,
+        "SCHEDULER": args.scheduler, "DIST": args.dist, "FEATURES": args.features,
+        "MAX_EPOCHS": args.epochs, "PATIENCE": args.patience, "seed": args.seed, "frac": args.frac,
         "arm": args.arm, "TEMP_COLS": temp_cols,
         "split": {"train": f"<= {TRAIN_LAST}", "val": VAL_SEASON},
     })
@@ -247,12 +325,18 @@ def main():
     print(f"device: {device}")
 
     players = add_availability(load_players())              # all players: teammates are real
+    if args.features in ("plus", "plus2"):
+        players = add_extra_features(players)                 # team sums need every teammate
     players = subsample_players(players, args.frac, args.seed)  # then the same sample as before
-    df, seq, ctx, y, train_m, val_m, stats, temp = prepare(players, temp_cols)
+    df, seq, ctx, y, train_m, val_m, stats, temp = prepare(
+        players, temp_cols, seq_cols, ctx_cols, args.seq_len, args.dist)
+    print(f"features: {args.features}  ({len(seq_cols)} per past game, {len(ctx_cols)} context)  "
+          f"dist: {args.dist}")
     print(f"arm: {args.arm}   temperature inputs: {temp_cols or 'none'}")
     print(f"train rows: {train_m.sum():,}   val rows: {val_m.sum():,}")
 
-    y_scaled = ((y - stats["y_mean"]) / stats["y_std"]).astype(np.float32)
+    y_target = np.log1p(y) if args.dist == "log" else y
+    y_scaled = ((y_target - stats["y_mean"]) / stats["y_std"]).astype(np.float32)
     tensors = [torch.from_numpy(seq[train_m]), torch.from_numpy(ctx[train_m])]
     if temp is not None:
         tensors.append(torch.from_numpy(temp[train_m]))
@@ -260,10 +344,13 @@ def main():
     loader = DataLoader(train_ds, batch_size=BATCH, shuffle=True)
     temp_val = temp[val_m] if temp is not None else None
 
-    model = PropLSTM(seq.shape[2], ctx.shape[1], n_temp=len(temp_cols)).to(device)
+    model = PropLSTM(seq.shape[2], ctx.shape[1], hidden=args.hidden, n_temp=len(temp_cols),
+                     dropout=args.dropout, layers=args.layers).to(device)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"parameters: {n_params:,}\n")
-    opt = torch.optim.Adam(model.parameters(), lr=LR)
+    opt = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    sched = (torch.optim.lr_scheduler.ReduceLROnPlateau(opt, factor=0.5, patience=1)
+             if args.scheduler else None)
 
     y_val, line_val = y[val_m], df.loc[val_m, LINE].to_numpy(float)
     best_nll, best_state, bad_epochs = np.inf, None, 0
@@ -286,8 +373,9 @@ def main():
             total += loss.item() * len(target)
 
         mu_v, sig_v = predict(model, seq[val_m], ctx[val_m], stats, device, temp_val)
-        val_nll = np.mean(np.log(sig_v) + 0.5 * ((y_val - mu_v) / sig_v) ** 2
-                          + 0.5 * np.log(2 * np.pi))
+        val_nll = nll_points(y_val, mu_v, sig_v, args.dist)
+        if sched is not None:
+            sched.step(val_nll)
         train_loss = total / len(train_ds)
         print(f"epoch {epoch:2d}  train loss {train_loss:.4f}  val NLL {val_nll:.4f}")
         history.append({"epoch": epoch, "train_loss": train_loss,
@@ -297,10 +385,10 @@ def main():
         if val_nll < best_nll - 1e-4:
             best_nll, bad_epochs, best_epoch = val_nll, 0, epoch
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
-            save_checkpoint(model, stats, run_dir / "best.pt", temp_cols)   # checkpoint on every improvement
+            save_checkpoint(model, stats, run_dir / "best.pt", temp_cols, cfg)   # checkpoint on every improvement
         else:
             bad_epochs += 1
-            if bad_epochs >= PATIENCE:
+            if bad_epochs >= args.patience:
                 print("early stopping (val NLL stopped improving)")
                 break
 
@@ -310,19 +398,20 @@ def main():
     # ------------------------------------------------------------ results
     val = df.loc[val_m]
     print(f"\nValidation ({VAL_SEASON}):")
-    results = {model_label: (mu_v, sig_v)}
+    lstm_eval = evaluate_log if args.dist == "log" else evaluate
+    results = {model_label: (mu_v, sig_v, lstm_eval)}
     base_path = MODEL_DIR / "baseline_model.pkl"
     if base_path.exists():
         saved = joblib.load(base_path)
         scaler = joblib.load(MODEL_DIR / "baseline_scaler.pkl")
         mu_b = saved["model"].predict(scaler.transform(val[saved["features"]]))
-        results = {"linear regression": (mu_b, np.full_like(mu_b, saved["sigma"])), **results}
+        results = {"linear regression": (mu_b, np.full_like(mu_b, saved["sigma"]), evaluate), **results}
 
     metrics = {"train_rows": int(train_m.sum()), "val_rows": int(val_m.sum()),
                "parameters": n_params, "best_epoch": best_epoch,
                "epochs_run": len(history), "val": {}, "val_by_tier": {}}
-    for name, (mu, sig) in results.items():
-        metrics["val"][name] = evaluate(name, y_val, mu, sig, line_val)
+    for name, (mu, sig, ev) in results.items():
+        metrics["val"][name] = ev(name, y_val, mu, sig, line_val)
 
     # Does a per-player sigma fix calibration where the fixed sigma failed?
     print("\nBy player type:")
@@ -333,11 +422,11 @@ def main():
         m = m.to_numpy()
         print(f"  {tier}  ({m.sum():,} rows)")
         metrics["val_by_tier"][tier] = {"rows": int(m.sum())}
-        for name, (mu, sig) in results.items():
-            metrics["val_by_tier"][tier][name] = evaluate(
+        for name, (mu, sig, ev) in results.items():
+            metrics["val_by_tier"][tier][name] = ev(
                 f"    {name}", y_val[m], mu[m], sig[m], line_val[m])
 
-    print("\nLSTM sigma (points):")
+    print("\nLSTM sigma" + (" (log units)" if args.dist == "log" else " (points)") + ":")
     metrics["lstm_median_sigma"] = {}
     for tier, m in tiers.items():
         med = np.median(sig_v[m.to_numpy()])
@@ -356,8 +445,8 @@ def main():
         m = m.to_numpy()
         print(f"  {name}  ({m.sum():,} rows)")
         metrics["val_by_availability"][name] = {"rows": int(m.sum())}
-        for label, (mu, sig) in results.items():
-            metrics["val_by_availability"][name][label] = evaluate(
+        for label, (mu, sig, ev) in results.items():
+            metrics["val_by_availability"][name][label] = ev(
                 f"    {label}", y_val[m], mu[m], sig[m], line_val[m])
 
     if temp is not None:                       # what did the temperature learn?
@@ -378,7 +467,7 @@ def main():
 
     MODEL_DIR.mkdir(exist_ok=True)
     latest = MODEL_DIR / f"{run_name}.pt"       # models/lstm.pt or models/lstm_<arm>.pt
-    save_checkpoint(model, stats, latest, temp_cols)   # 'latest' copy for later use
+    save_checkpoint(model, stats, latest, temp_cols, cfg)   # 'latest' copy for later use
     print(f"saved to {latest}")
 
 

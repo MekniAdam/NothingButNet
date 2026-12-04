@@ -48,7 +48,7 @@ NothingButNet/
 ├── log_lines.py       # daily logger for real prop lines    -> data/lines/
 ├── match_lines.py     # logged lines -> one line per player-game (PLAYER_ID, GAME_ID, fair P(over))
 ├── availability.py    # injury / availability features (teammates out, games missed)
-├── news.py            # GDELT headlines before tip-off -> DistilBERT news features
+├── news.py            # pre-game headlines (Google News RSS) -> DistilBERT news features
 ├── temperature_window.py  # controlled σ-temperature arms on recent games (base / injury / news)
 ├── compare_arms.py    # side-by-side table of lstm.py arms (base vs +injury)
 ├── predict.py         # live inference: both models for any player-game (played or upcoming)
@@ -184,10 +184,10 @@ All plots except the first use **training seasons only**, so validation and test
 ```bash
 python daily.py                 # the full routine
 python daily.py --dry-run       # list today's games without spending credits, no news
-python daily.py --skip-news     # everything except the GDELT fetch
+python daily.py --skip-news     # everything except the news fetch
 ```
 
-A failed step doesn't stop the others, so today's lines still get logged if NBA.com or GDELT is down. `log_lines.py` is skipped if lines were already logged today (`--force-lines` to override). Output goes to `logs/daily_<date>_<time>.txt`.
+A failed step doesn't stop the others, so today's lines still get logged if NBA.com or the news source is down. `log_lines.py` is skipped if lines were already logged today (`--force-lines` to override). Output goes to `logs/daily_<date>_<time>.txt`.
 
 ### Logging real prop lines (daily)
 
@@ -247,7 +247,7 @@ python compare_arms.py          # base vs +injury: overall, by tier, by availabi
 
 Limits: missing the previous game is a proxy, so rest days and coach's decisions look like injuries (for example, starters resting in the last regular-season game). A player hurt in a game he still played in is not caught.
 
-**News arm (recent games only).** GDELT's free API only searches about the last 3 months and allows one request every 5 seconds, so no news exists for the 2016–24 training seasons. The news arm is run in `temperature_window.py` instead:
+**News arm (recent games only).** Headlines come from Google News RSS (GDELT, the first source, refused most requests and returned no articles on many days). Neither reaches back to the 2016–24 training seasons. The news arm is run in `temperature_window.py` instead:
 - Every arm starts from the same frozen base LSTM (`models/lstm.pt`), on the same current-season games.
 - Only a small temperature head is fit, on games before a cutoff date. Arms are scored on games after it.
 - The arms are base, injury, news and injury+news.
@@ -259,7 +259,7 @@ python news.py build            # DistilBERT embeddings (first run downloads ~26
 python temperature_window.py    # -> runs/<time>_temp_window/  (--cutoff YYYY-MM-DD to set the split)
 ```
 
-News features: number of articles (log), headlines naming the player, those that also use an injury word, and the top 8 principal components of the averaged DistilBERT headline embedding. The components are fit on the fit games only. Articles GDELT first saw after tip-off are dropped.
+News features: number of articles (log), headlines naming the player, those that also use an injury word, and the top 8 principal components of the averaged DistilBERT headline embedding. The components are fit on the fit games only. Headlines published after tip-off are dropped.
 
 > **Split note:** these recent games fall in `split.py`'s *test* seasons (2025-26 onward), because no older news exists. Agree as a team how to report this, for example by treating the window after the cutoff as this experiment's held-out set and evaluating it once.
 
@@ -328,7 +328,7 @@ runs/2026-11-20_18-06-40_lstm/
 - [x] Matching logged lines to games, players and box scores (`match_lines.py`)
 - [ ] Logger running every day
 - [ ] Injury "temperature" on σ: code ready (`lstm.py --arm injury`), full run pending
-- [ ] News "temperature" on σ (GDELT headlines + DistilBERT): code ready (`news.py`), headlines not fetched yet
+- [ ] News "temperature" on σ (Google News headlines + DistilBERT): headlines fetched, arm run in `temperature_window.py`
 - [ ] Controlled experiment: base vs. +injuries vs. +news: code ready (`temperature_window.py`, `compare_arms.py`)
 - [ ] Final evaluation on the test seasons
 - [x] Live demo / inference script (`app.py`, `predict.py`)

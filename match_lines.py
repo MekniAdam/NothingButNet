@@ -47,6 +47,15 @@ MAX_TIPOFF_GAP_H = 3     # odds tip-off vs schedule tip-off may differ by a few 
 # Add entries here when unmatched_names.csv lists someone.
 ALIASES = {
     "herb jones": "herbert jones",
+    "bj boston": "brandon boston",
+    "carlton carrington": "bub carrington",
+    "james huff": "jay huff",
+    "kenyon martin": "kj martin",
+    "moe wagner": "moritz wagner",
+    "mohamed bamba": "mo bamba",
+    "nicolas claxton": "nic claxton",
+    "ron holland": "ronald holland",
+    "vincent williams": "vince williams",
 }
 
 
@@ -190,8 +199,19 @@ def consensus(book):
 
 # ------------------------------------------------------------------ main
 def main():
+    global LINES_DIR, LINES_CSV
+    import argparse
+    ap = argparse.ArgumentParser(description="Match logged lines to games, players and results.")
+    ap.add_argument("--history", action="store_true",
+                    help="use the backfilled lines in data/lines/history/ (backfill_lines.py); "
+                         "outputs are written there too, apart from the live logs")
+    ap.add_argument("--dir", help="any other lines folder, e.g. data/lines/history_morning")
+    args = ap.parse_args()
+    if args.history or args.dir:
+        LINES_DIR = (ROOT / args.dir).resolve() if args.dir else LINES_DIR / "history"
+        LINES_CSV = LINES_DIR / "player_points_lines.csv"
     if not LINES_CSV.exists():
-        raise SystemExit(f"{LINES_CSV} not found. Run log_lines.py first.")
+        raise SystemExit(f"{LINES_CSV} not found. Run log_lines.py (or backfill_lines.py) first.")
     lines = pd.read_csv(LINES_CSV)
     print(f"logged rows: {len(lines):,}  snapshots: {lines['snapshot_utc'].nunique()}  "
           f"games: {lines['event_id'].nunique()}")
@@ -226,7 +246,7 @@ def main():
     (unmatched[["player_name", "NAME_KEY", "HOME_TRICODE", "AWAY_TRICODE"]]
      .drop_duplicates("player_name").to_csv(LINES_DIR / "unmatched_names.csv", index=False))
     if len(unmatched):
-        print(f"  unmatched names saved to data/lines/unmatched_names.csv "
+        print(f"  unmatched names saved to {LINES_DIR / 'unmatched_names.csv'} "
               f"(add them to ALIASES): {sorted(unmatched['player_name'].unique())[:10]}")
     book = book[book["PLAYER_ID"].notna()]
     print(f"books posting several lines for a player: "
@@ -256,7 +276,7 @@ def main():
           f"(the rest are not played yet / not downloaded: re-run setup_data.py)")
     if played.any():
         print("results:", cons.loc[played, "result"].value_counts().to_dict())
-    print("saved data/lines/book_lines.csv and data/lines/consensus_lines.csv")
+    print(f"saved book_lines.csv and consensus_lines.csv in {LINES_DIR}")
 
 
 if __name__ == "__main__":

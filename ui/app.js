@@ -60,13 +60,14 @@ const S = {
   status: null, bets: null, runs: null, calib: null, sigma: null,
   player: null, games: [], gameId: null, pred: null,
   line: null, lineSrc: null, srcLine: null, market: null,
-  betsFilter: { q: "", game: "", status: "all", sort: "edge", dir: -1 },
+  betsFilter: { q: "", game: "", status: "all", sort: "tipoff_utc", dir: -1 }, betsAll: false,
 };
 
 // Router
-const VIEWS = ["predict", "bets", "experimental", "runs", "pipeline"];
+const VIEWS = ["predict", "bets", "runs", "pipeline"];
 function parseHash() {
-  const [name, qs] = location.hash.slice(1).split("?");
+  let [name, qs] = location.hash.slice(1).split("?");
+  if (name === "experimental") name = "bets";            // old tab, now part of Real lines
   return { view: VIEWS.includes(name) ? name : "predict", params: new URLSearchParams(qs || "") };
 }
 async function route() {
@@ -76,7 +77,6 @@ async function route() {
   try {
     if (view === "predict") await showPredict(params);
     if (view === "bets") await showBets();
-    if (view === "experimental") await showExperimental();
     if (view === "runs") await showRuns();
     if (view === "pipeline") await showPipeline();
   } catch (e) { showError(e.message); }
@@ -94,8 +94,8 @@ async function loadStatus() {
   $('[data-count="lines"]').textContent = c.lines || "";
   $('[data-count="runs"]').textContent = c.runs || "";
   $('[data-count="pipeline"]').textContent = `${c.built}/${c.steps}`;
-  const short = (r) => (r ? r.slice(0, 16).replace("_", " ").replace(/ (\d\d)-(\d\d)$/, " $1:$2") : "none");
-  $("#provenance").innerHTML = `val <b>${VAL}</b> · LSTM <b>${esc(short(S.status.latest.lstm))}</b> · baseline <b>${esc(short(S.status.latest.baseline))}</b>`;
+  const day = (r) => (r ? runLabel({ name: r }).split(" · ")[1].split(",")[0] : "none");
+  $("#provenance").innerHTML = `validated on <b>${VAL}</b> · LSTM trained <b>${esc(day(S.status.latest.lstm))}</b>`;
 }
 
 // Predict
@@ -196,7 +196,7 @@ function renderBug() {
     ? (p.tipoff_utc ? new Date(p.tipoff_utc).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : p.date)
     : new Date(`${p.date}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" });
   const state = p.status === "upcoming" ? `<span class="chip chip-ir">Upcoming</span>`
-    : `<span class="chip">${esc(p.split)} · ${esc(p.season)}</span>`;
+    : `<span class="chip" title="${p.split === "test" ? "Held-out test season: shown live, not used to compare or tune the models." : `${esc(p.split)} season`}">${esc(p.season)} season</span>`;
   $("#bug").innerHTML = `
     <div class="bug-team" style="background:${tc};color:${inkOn(tc)}">${esc(team)}</div>
     <div class="bug-team opp" style="background:${oc};color:${inkOn(oc)}"><small>${p.home ? "vs" : "@"}</small>${esc(opp)}</div>
@@ -366,29 +366,21 @@ async function showBets() {
   const s = b.summary;
   if (!s) {
     $("#bets-sub").textContent = "No logged lines yet.";
-    $("#scoreline").innerHTML = "";
     $("#bets-table tbody").innerHTML = "";
     $("#bets-empty").hidden = false;
-    $("#bets-empty").innerHTML = `<b>No lines logged</b>Run <code>python log_lines.py</code> before tip-off, then <code>python match_lines.py</code>.`;
+    $("#bets-empty").innerHTML = `<b>No lines logged</b>Run <code>python daily.py</code> before tip-off.`;
     return;
   }
   const last = s.last_snapshot ? new Date(s.last_snapshot).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "–";
-  $("#bets-sub").textContent = `${s.total} logged consensus lines across ${s.games} games · last snapshot ${last} · ${b.source ? b.source.path : ""}`;
-  const rec = (r) => r.settled ? `${r.wins}–${r.settled - r.wins}<small>${pct(r.wins / r.settled)} of ${r.settled}</small>` : null;
-  const cell = (cls, label, r) => {
-    const v = rec(r);
-    return `<div class="${cls}${v ? "" : " wait"}"><dt>${label}</dt><dd>${v || "No settled lines yet"}</dd></div>`;
-  };
-  $("#scoreline").innerHTML = `<div><dt>Lines</dt><dd>${s.total}<small>${s.pending} pending · ${s.settled} settled</small></dd></div>
-    ${cell("l", "LSTM record", s.lstm)}${cell("b", "Baseline record", s.baseline)}${cell("m", "Market favourite", s.market)}`;
-
+  $("#bets-sub").textContent = `${s.total} sportsbook lines across ${s.games} games: ${s.settled} settled, ${s.pending} waiting for results. Last logged ${last}.`;
   const games = [...new Map(b.rows.map((r) => [r.game_id, r.matchup || r.game_id])).entries()];
   const sel = $("#bets-game");
   if (!sel.options.length) {
     sel.innerHTML = `<option value="">All games (${games.length})</option>` + games.map(([id, m]) => `<option value="${esc(id)}">${esc(m)}</option>`).join("");
   }
   renderBetsTable();
-  showSuggest().catch((e) => showError(e.message));
+  showExperimental().catch((e) => showError(e.message));
+  if ($("#suggest-panel").open) showSuggest().catch((e) => showError(e.message));
 }
 
 // Suggested bets
@@ -464,6 +456,8 @@ function betView(r) {
   return { ...r, edge, call, hit: settled && call ? call === r.result : null };
 }
 
+const BETS_PAGE = 25;
+const dayOf = (iso) => (iso ? new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }) : "");
 function renderBetsTable() {
   const f = S.betsFilter;
   let rows = S.bets.rows.map(betView);
@@ -473,10 +467,10 @@ function renderBetsTable() {
   if (f.status === "settled") rows = rows.filter((r) => r.result !== "pending");
   const key = f.sort;
   rows.sort((a, b) => {
-    let x = a[key], y = b[key];
-    if (key === "edge") { x = x == null ? -1 : Math.abs(x); y = y == null ? -1 : Math.abs(y); }
-    if (x == null) return 1; if (y == null) return -1;
-    return (typeof x === "string" ? x.localeCompare(y) : x - y) * f.dir;
+    const x = a[key], y = b[key];
+    if (x == null) return 1;
+    if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * f.dir || a.name.localeCompare(b.name);
   });
   $$("#bets-table th").forEach((th) => {
     if (th.dataset.sort === key) th.setAttribute("aria-sort", f.dir > 0 ? "ascending" : "descending"); else th.removeAttribute("aria-sort");
@@ -484,28 +478,30 @@ function renderBetsTable() {
   const icon = (hit) => hit
     ? `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8.5 3 3 7-7"/></svg>`
     : `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>`;
-  $("#bets-table tbody").innerHTML = rows.map((r) => {
-    const rad = r.edge == null ? 0 : 2 + Math.min(Math.abs(r.edge), 0.25) / 0.25 * 7;
+  const total = rows.length;
+  const shown = S.betsAll || f.game || f.q ? rows : rows.slice(0, BETS_PAGE);
+  $("#bets-table tbody").innerHTML = shown.map((r) => {
     const res = r.result === "pending" ? `<span class="result pend">Pending</span>`
       : r.result === "push" ? `<span class="result pend">Push · ${r.pts}</span>`
-      : `<span class="result ${r.hit ? "hit" : "miss"}">${icon(r.hit)}${r.result === "over" ? "Over" : "Under"} · ${r.pts}</span>`;
+      : `<span class="result ${r.hit ? "hit" : "miss"}" title="LSTM said ${r.call}">${icon(r.hit)}${r.result === "over" ? "Over" : "Under"} · ${r.pts}</span>`;
     return `<tr class="click" data-player="${r.player_id}" data-game="${esc(r.game_id)}" data-line="${r.line}" tabindex="0" title="Open in Predict">
       <td class="name"><span class="who">${face(r.player_id, r.name)}${esc(r.name)}</span></td>
-      <td class="sub">${esc(r.matchup || r.game_id)}</td>
+      <td class="sub">${esc(r.matchup || r.game_id)} · ${esc(dayOf(r.tipoff_utc))}</td>
       <td class="num">${r.line.toFixed(1)}</td>
       <td class="num mk">${pct(r.p_market)}</td>
       <td class="num ir">${r.lstm == null ? `<span title="${esc(r.error)}">–</span>` : pct(r.lstm)}</td>
       <td class="num">${pct(r.baseline)}</td>
-      <td>${r.call ? (r.call === "over" ? "Over" : "Under") : "–"}</td>
-      <td class="num">${r.edge == null ? "–" : `<span class="edge${r.edge < 0 ? " neg" : ""}">${r.edge > 0 ? "+" : ""}${(r.edge * 100).toFixed(1)} pp<i style="width:${rad * 2}px;height:${rad * 2}px"></i></span>`}</td>
       <td>${res}</td></tr>`;
   }).join("");
-  $("#bets-count").textContent = `${rows.length} of ${S.bets.rows.length}`;
+  $("#bets-count").textContent = shown.length < total ? `newest ${shown.length} of ${total}` : `${total} of ${S.bets.rows.length}`;
+  const more = $("#bets-all");
+  more.hidden = shown.length >= total;
+  more.textContent = `Show all ${total} lines`;
   const empty = $("#bets-empty");
-  empty.hidden = rows.length > 0;
-  if (!rows.length) {
+  empty.hidden = total > 0;
+  if (!total) {
     empty.innerHTML = f.status === "settled"
-      ? `<b>No settled lines yet</b>Lines settle once their games are in the box scores. Run <code>python setup_data.py</code>, then <code>python match_lines.py</code>.`
+      ? `<b>No settled lines yet</b>Lines settle once their games are in the box scores. Run <code>python daily.py</code>.`
       : `<b>No lines match these filters</b>Clear the search or pick another game.`;
   }
 }
@@ -513,27 +509,36 @@ function renderBetsTable() {
 function wireBets() {
   $("#bets-q").addEventListener("input", (e) => { S.betsFilter.q = e.target.value.trim(); renderBetsTable(); });
   $("#bets-game").addEventListener("change", (e) => { S.betsFilter.game = e.target.value; renderBetsTable(); });
-  $$(".seg button").forEach((b) => b.addEventListener("click", () => {
-    $$(".seg button").forEach((x) => x.setAttribute("aria-checked", x === b));
+  $$("[data-status]").forEach((b) => b.addEventListener("click", () => {
+    $$("[data-status]").forEach((x) => x.setAttribute("aria-checked", x === b));
     S.betsFilter.status = b.dataset.status; renderBetsTable();
   }));
   $$("#bets-table th[data-sort]").forEach((th) => th.addEventListener("click", () => {
     const f = S.betsFilter;
-    if (f.sort === th.dataset.sort) f.dir *= -1; else { f.sort = th.dataset.sort; f.dir = ["name", "matchup", "call", "result"].includes(f.sort) ? 1 : -1; }
+    if (f.sort === th.dataset.sort) f.dir *= -1; else { f.sort = th.dataset.sort; f.dir = ["name", "result"].includes(f.sort) ? 1 : -1; }
     renderBetsTable();
   }));
+  $("#bets-all").addEventListener("click", () => { S.betsAll = true; renderBetsTable(); });
+  $("#suggest-panel").addEventListener("toggle", (e) => { if (e.target.open) showSuggest().catch((err) => showError(err.message)); });
   const open = (tr) => { location.hash = `#predict?player=${tr.dataset.player}&game=${tr.dataset.game}&line=${tr.dataset.line}`; };
   $("#bets-table tbody").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-player]"); if (tr) open(tr); });
   $("#bets-table tbody").addEventListener("keydown", (e) => { const tr = e.target.closest("tr[data-player]"); if (tr && e.key === "Enter") open(tr); });
 }
 
 // Runs
+const KIND = { lstm: "LSTM", injury: "LSTM + injury", baseline: "Baseline" };
+function runLabel(r) {
+  const m = r.name.match(/^(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)/);
+  const when = m ? `${new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString([], { month: "short", day: "numeric" })}, ${m[4]}:${m[5]}` : r.name;
+  return `${KIND[r.kind] || r.kind || "Run"} · ${when}`;
+}
+const modelName = (n) => ({ "linear regression": "Baseline", "naive (10-game avg)": "Naive (10-game avg)" }[n] || n);
 async function showRuns() {
   if (!S.runs) S.runs = await api("runs");
   const sel = $("#run-select");
   if (!sel.options.length) {
     if (!S.runs.length) { $("#metrics-table").innerHTML = `<tbody><tr><td class="sub">No run folders yet. Run <code>python run_pipeline.py</code>.</td></tr></tbody>`; return; }
-    sel.innerHTML = S.runs.map((r) => `<option value="${esc(r.name)}">${esc(r.name)}</option>`).join("");
+    sel.innerHTML = S.runs.map((r) => `<option value="${esc(r.name)}">${esc(runLabel(r))}</option>`).join("");
     const lstm = S.runs.find((r) => r.kind === "lstm");
     sel.value = (lstm || S.runs[0]).name;
   }
@@ -554,10 +559,10 @@ function renderRun() {
   $("#metrics-proof").href = m ? `/files/runs/${run.name}/metrics.json` : "#";
   if (m && m.val) {
     const models = Object.keys(m.val);
-    const cols = [["nll", "NLL", -1, 3], ["ece", "ECE", -1, 3], ["mae", "MAE (pts)", -1, 2], ["hit_rate", "Hit rate (proxy)", 1, 1]];
+    const cols = [["nll", "Log loss (NLL)", -1, 3], ["ece", "Calibration error (ECE)", -1, 3], ["mae", "Average miss (pts)", -1, 2], ["hit_rate", "Hit rate", 1, 1]];
     const best = Object.fromEntries(cols.map(([k, , d]) => [k, models.reduce((a, b) => ((m.val[b][k] - m.val[a][k]) * d > 0 ? b : a))]));
     $("#metrics-table").innerHTML = `<thead><tr><th>Model</th>${cols.map(([, l]) => `<th class="num">${l}</th>`).join("")}</tr></thead><tbody>` +
-      models.map((name) => `<tr><td class="name ${name === "LSTM" ? "ir" : ""}">${esc(name)}</td>${cols.map(([k, , , d]) => {
+      models.map((name) => `<tr><td class="name ${name.startsWith("LSTM") ? "ir" : ""}">${esc(modelName(name))}</td>${cols.map(([k, , , d]) => {
         const v = m.val[name][k];
         return `<td class="num${best[k] === name && models.length > 1 ? " best" : ""}">${k === "hit_rate" ? pct(v, d) : fx(v, d)}</td>`;
       }).join("")}</tr>`).join("") + `</tbody>`;
@@ -567,9 +572,9 @@ function renderRun() {
   if (m && m.val_by_tier) {
     const tiers = Object.entries(m.val_by_tier);
     const models = Object.keys(tiers[0][1]).filter((k) => k !== "rows");
-    const short = (n) => (n === "linear regression" ? "Base" : n);
+    const short = (n) => (n === "linear regression" ? "Baseline" : n);
     const metricCols = ["nll", "ece"].flatMap((k) => models.map((n) => [k, n]));
-    $("#tier-table").innerHTML = `<thead><tr><th>Tier</th><th class="num">Rows</th>${metricCols.map(([k, n]) => `<th class="num">${k.toUpperCase()} ${esc(short(n))}</th>`).join("")}</tr></thead><tbody>` +
+    $("#tier-table").innerHTML = `<thead><tr><th>Tier</th><th class="num">Rows</th>${metricCols.map(([k, n]) => `<th class="num">${k === "nll" ? "Log loss" : "Calib. error"} · ${esc(short(n))}</th>`).join("")}</tr></thead><tbody>` +
       tiers.map(([t, v]) => {
         const best = { nll: models.reduce((a, b) => (v[b].nll < v[a].nll ? b : a)), ece: models.reduce((a, b) => (v[b].ece < v[a].ece ? b : a)) };
         return `<tr><td>${esc(t.replace(" scorers", ""))}</td><td class="num">${v.rows.toLocaleString()}</td>${metricCols.map(([k, n]) => `<td class="num${best[k] === n ? " best" : ""}">${fx(v[n][k], 3)}</td>`).join("")}</tr>`;
@@ -628,9 +633,9 @@ function curveSVG(el, hist, best, baseNll) {
   if (baseNll != null) s += `<line class="s-dash" x1="${pad.l}" x2="${W - pad.r}" y1="${f.Y(baseNll)}" y2="${f.Y(baseNll)}"/>`;
   s += `<path class="s-alt" d="${path(tr)}"/><path class="s-ir" d="${path(va)}"/>`;
   s += va.map(([x, y]) => `<circle class="d-ir" cx="${x}" cy="${y}" r="3.5"/>`).join("");
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Learning curve: train and validation NLL per epoch">${s}</svg>` +
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Learning curve: train and validation log loss per epoch">${s}</svg>` +
     legend([["k-ir", `LSTM val ${VAL}`], ["k-alt", "LSTM train"], ...(baseNll != null ? [["k-base", `baseline val <b>${baseNll.toFixed(3)}</b>`]] : []), ...(best ? [["k-best", `best epoch <b>${best}</b>`]] : [])]) +
-    axisNote("Epoch on x · Gaussian NLL in points, lower is better.");
+    axisNote("Epoch on x · log loss (NLL) on y, lower is better.");
 }
 
 function renderCalib() {
@@ -676,11 +681,11 @@ function renderSigma() {
 async function showPipeline() {
   await loadStatus();
   const st = S.status;
-  $("#line-map").innerHTML = st.steps.map((s) => `<li class="station ${s.state}">
+  const plain = (d) => (/^\d{4}-\d\d-\d\d_\d\d-\d\d/.test(d || "") ? runLabel({ name: d, kind: d.split("_").slice(2).join("_").replace(/^lstm_/, "") }) : d);
+  $("#line-map").innerHTML = st.steps.map((s) => `<li class="station ${s.state}" title="${esc([s.script, s.file ? `updated ${s.file.modified.replace("T", " ")}` : ""].filter(Boolean).join(" · "))}">
       <div class="dot" aria-hidden="true"></div>
       <h3>${esc(s.name)}</h3>
-      <p>${s.script ? `<code>${esc(s.script)}</code> · ` : ""}${esc(s.detail)}</p>
-      ${s.file ? `<p>updated ${esc(s.file.modified.replace("T", " "))}</p>` : ""}
+      <p>${esc(plain(s.detail))}</p>
       <span class="chip ${s.state === "built" ? "chip-win" : s.state === "missing" ? "chip-warn" : ""}">${s.state}</span>
     </li>`).join("");
   $("#eda-summary").textContent = st.eda_summary || "No figures/eda_summary.txt yet. Run python eda.py.";
@@ -689,42 +694,40 @@ async function showPipeline() {
     || `<p class="sub">No EDA plots yet.</p>`;
 }
 
-// Experimental
+// Calibration on real lines (experimental.py), shown on the Real lines tab
+const MAIN = { p_market: "Market (books)", lstm: "LSTM", baseline: "Baseline" };
 async function showExperimental() {
   if (!S.exp) S.exp = await api("experimental");
-  const x = S.exp, sg = x.sigma;
-  $("#exp-sub").textContent = `σ factor ${fx(sg.scale, 3)} fitted on ${sg.n_val.toLocaleString()} ${sg.season} rows (val NLL ${fx(sg.nll_before, 4)} → ${fx(sg.nll_after, 4)})`;
+  const x = S.exp;
   if (!x.summary.length) {
     $("#exp-summary").innerHTML = `<tbody><tr><td class="sub">No settled lines yet.</td></tr></tbody>`;
-    $("#exp-weights").innerHTML = ""; $("#exp-rows").innerHTML = ""; return;
+    $("#exp-more").hidden = true;
+    $("#exp-sub").textContent = "";
+    return;
   }
-  const lls = x.summary.map((r) => r.log_loss).filter((v) => v != null), bestLL = Math.min(...lls);
-  $("#exp-summary").innerHTML = `<thead><tr><th>Variant</th><th>How</th><th class="num">Picks</th><th class="num">Record</th><th class="num">Hit rate</th><th class="num">Log loss</th></tr></thead><tbody>` +
-    x.summary.map((r) => `<tr><td class="name">${esc(r.label)}</td><td class="sub">${esc(r.note)}</td>
-      <td class="num">${r.picks}${r.picks < r.of ? `<small class="sub"> of ${r.of}</small>` : ""}</td>
-      <td class="num">${r.wins}–${r.picks - r.wins}</td><td class="num">${pct(r.hit)}</td>
-      <td class="num">${r.log_loss == null ? "–" : r.log_loss === bestLL ? `<b>${fx(r.log_loss, 4)}</b>` : fx(r.log_loss, 4)}</td></tr>`).join("") + "</tbody>";
+  $("#exp-sub").textContent = `${x.summary[0].of} settled lines`;
+  const main = x.summary.filter((r) => r.key in MAIN), others = x.summary.filter((r) => !(r.key in MAIN));
+  const bestLL = Math.min(...main.map((r) => r.log_loss).filter((v) => v != null));
+  const cls = { p_market: "mk", lstm: "ir", baseline: "" };
+  $("#exp-summary").innerHTML = `<thead><tr><th>Source</th><th class="num">Log loss</th><th class="num">Right side</th><th class="num">Record</th></tr></thead><tbody>` +
+    main.map((r) => `<tr><td class="name ${cls[r.key]}">${MAIN[r.key]}</td>
+      <td class="num${r.log_loss === bestLL ? " best" : ""}">${fx(r.log_loss, 4)}</td>
+      <td class="num">${pct(r.hit)}</td><td class="num">${r.wins}–${r.picks - r.wins}</td></tr>`).join("") +
+    `<tr class="ref"><td class="name sub">Always 50%</td><td class="num sub">${fx(Math.LN2, 4)}</td><td class="num sub">–</td><td class="num sub">–</td></tr></tbody>`;
+  $("#exp-variants").innerHTML = `<thead><tr><th>Variant</th><th>How</th><th class="num">Log loss</th><th class="num">Right side</th></tr></thead><tbody>` +
+    others.map((r) => `<tr><td class="name">${esc(r.label)}</td><td class="sub">${esc(r.note)}</td>
+      <td class="num">${r.log_loss == null ? "–" : fx(r.log_loss, 4)}</td>
+      <td class="num">${pct(r.hit)}${r.picks < r.of ? `<small class="sub"> of ${r.picks}</small>` : ""}</td></tr>`).join("") + "</tbody>";
   $("#exp-weights").innerHTML = `<thead><tr><th>Game day</th><th class="num">Blend weight on LSTM</th><th class="num">σ factor</th><th>Fitted on</th></tr></thead><tbody>` +
     x.weights.map((w) => `<tr><td>${esc(w.day)}</td><td class="num">${fx(w.w, 2)}</td><td class="num">${fx(w.s, 2)}</td>
       <td class="sub">${w.default ? `defaults (fewer than ${x.settings.min_prior} earlier lines)` : `${w.fitted_on} earlier lines`}</td></tr>`).join("") + "</tbody>";
-  const cell = (p, r) => {
-    if (p == null) return `<td class="num sub">–</td>`;
-    const settled = r.result === "over" || r.result === "under";
-    const ok = settled ? (p > 0.5) === (r.result === "over") : null;
-    return `<td class="num${ok === true ? " ok" : ok === false ? " bad" : ""}">${pct(p)}</td>`;
-  };
-  const rows = [...x.rows].sort((a, b) => (b.tipoff_utc || "").localeCompare(a.tipoff_utc || "") || a.name.localeCompare(b.name));
-  $("#exp-rows").innerHTML = `<thead><tr><th>Player</th><th>Day</th><th class="num">Line</th><th class="num">Market</th><th class="num">LSTM</th><th class="num">Cal. σ</th><th class="num">σ on lines</th><th class="num">Blend</th><th class="num">Small edge</th><th>Result</th></tr></thead><tbody>` +
-    rows.map((r) => `<tr><td class="name"><span class="who">${face(r.player_id, r.name)}${esc(r.name)}</span></td><td class="sub">${esc(r.day)}</td><td class="num">${fx(r.line, 1)}</td>
-      ${cell(r.p_market, r)}${cell(r.lstm, r)}${cell(r.lstm_cal, r)}${cell(r.lstm_lines, r)}${cell(r.blend, r)}${cell(r.small_edge, r)}
-      <td>${r.result === "pending" ? `<span class="result pend">Pending</span>` : r.result === "push" ? `<span class="result pend">Push · ${r.pts}</span>` : `${r.result === "over" ? "Over" : "Under"} · ${r.pts}`}</td></tr>`).join("") + "</tbody>";
-  $("#exp-count").textContent = `${rows.length} lines · green = right side, red = wrong side`;
 }
 
 // Boot
 async function boot() {
   wirePredict(); wireBets(); wireSuggest();
   $("#run-select").addEventListener("change", renderRun);
+  $("#run-details").addEventListener("toggle", (e) => { if (e.target.open && S.runs) renderRun(); });
   window.addEventListener("hashchange", route);
   let rz;
   window.addEventListener("resize", () => {            // charts are drawn at real width

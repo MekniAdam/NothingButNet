@@ -16,8 +16,7 @@
   <a class="brand" href="#predict" aria-label="Nothing But Net, home">Nothing But Net<span class="brand-dot">.</span></a>
   <nav class="tabs" aria-label="Sections">
     <a href="#predict" data-tab="predict">Predict</a>
-    <a href="#bets" data-tab="bets">Bets <span class="count" data-count="lines"></span></a>
-    <a href="#experimental" data-tab="experimental">Experimental</a>
+    <a href="#bets" data-tab="bets">Real lines <span class="count" data-count="lines"></span></a>
     <a href="#runs" data-tab="runs">Runs <span class="count" data-count="runs"></span></a>
     <a href="#pipeline" data-tab="pipeline">Pipeline <span class="count" data-count="pipeline"></span></a>
   </nav>
@@ -58,8 +57,6 @@
         <div class="strip-foot">
           <p class="hint" id="line-hint"></p>
           <div class="legend">
-            <span><i class="sw sw-ir"></i>LSTM over</span>
-            <span><i class="sw sw-base"></i>Baseline over</span>
             <span><i class="sw sw-under"></i>Under</span>
             <span><i class="sw sw-line"></i>Line</span>
             <span id="legend-actual" hidden><i class="sw sw-actual"></i>Actual</span>
@@ -86,32 +83,31 @@
     </div>
   </section>
 
-  <!-- BETS -->
+  <!-- LINES (real sportsbook lines) -->
   <section class="view" id="view-bets" hidden>
     <div class="view-head">
       <div>
-        <h1>Bets vs results</h1>
+        <h1>Real lines</h1>
         <p class="sub" id="bets-sub"></p>
       </div>
     </div>
-    <div class="scoreline" id="scoreline"></div>
-    <div class="panel" id="suggest-panel">
-      <div class="panel-head">
-        <h2>Suggested bets</h2>
-        <div class="sg-tools">
-          <select id="suggest-model" aria-label="Probability used"></select>
-          <div class="seg" role="radiogroup" aria-label="Which lines">
-            <button type="button" role="radio" data-sg="upcoming" aria-checked="true">Upcoming</button>
-            <button type="button" role="radio" data-sg="settled" aria-checked="false">Settled</button>
-          </div>
-        </div>
-      </div>
-      <p class="sub" id="suggest-record"></p>
-      <div class="table-wrap"><table class="table" id="suggest-table"><tbody><tr><td><div class="skel" style="height:160px"></div></td></tr></tbody></table></div>
-      <p class="empty" id="suggest-empty" hidden></p>
-      <p class="hint">Each book's own line and prices are scored with the chosen model's P(over) at that line. EV is the expected profit on a $100 stake; the pick is the side and book with the highest EV, and it counts as suggested only when that EV is above $0. Green prices are the best available for the pick's side. The models have no proven edge over the books, so check the record on settled lines first. Course project, not betting advice.</p>
-    </div>
+
     <div class="panel">
+      <div class="panel-head"><h2>How good are the probabilities?</h2><span class="sub" id="exp-sub"></span></div>
+      <div class="table-wrap"><table class="table" id="exp-summary"><tbody><tr><td><div class="skel" style="height:120px"></div></td></tr></tbody></table></div>
+      <p class="hint">Log loss scores each P(over) against what happened. Lower is better, and always saying 50% scores 0.693.</p>
+      <details class="more" id="exp-more">
+        <summary>Experimental variants</summary>
+        <div class="table-wrap"><table class="table" id="exp-variants"></table></div>
+        <p class="hint">Scaling σ keeps the LSTM's mean, so its over/under side stays the same and only the probabilities change. Small edges only skips lines, so it has no log loss.</p>
+        <h3 class="more-h">Walk-forward settings by day</h3>
+        <p class="hint">Fitted only on lines settled on earlier days.</p>
+        <div class="table-wrap"><table class="table" id="exp-weights"></table></div>
+      </details>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Lines</h2><span class="sub" id="bets-count"></span></div>
       <div class="filters">
         <div class="search">
           <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
@@ -123,50 +119,40 @@
           <button type="button" role="radio" data-status="pending" aria-checked="false">Pending</button>
           <button type="button" role="radio" data-status="settled" aria-checked="false">Settled</button>
         </div>
-        <span class="sub" id="bets-count"></span>
       </div>
       <div class="table-wrap">
         <table class="table" id="bets-table">
           <thead><tr>
             <th data-sort="name"><button type="button">Player</button></th>
-            <th data-sort="matchup"><button type="button">Game</button></th>
+            <th data-sort="tipoff_utc"><button type="button">Game</button></th>
             <th data-sort="line" class="num"><button type="button">Line</button></th>
             <th data-sort="p_market" class="num"><button type="button">Market</button></th>
             <th data-sort="lstm" class="num"><button type="button">LSTM</button></th>
             <th data-sort="baseline" class="num"><button type="button">Baseline</button></th>
-            <th data-sort="call"><button type="button">LSTM call</button></th>
-            <th data-sort="edge" class="num"><button type="button">Edge vs market</button></th>
             <th data-sort="result"><button type="button">Result</button></th>
           </tr></thead>
-          <tbody><tr><td colspan="9"><div class="skel" style="height:240px"></div></td></tr></tbody>
+          <tbody><tr><td colspan="7"><div class="skel" style="height:240px"></div></td></tr></tbody>
         </table>
       </div>
       <p class="empty" id="bets-empty" hidden></p>
+      <button class="btn more-btn" id="bets-all" type="button" hidden></button>
+      <p class="hint">Each column is that source's P(over). Market is the books' consensus with their margin removed. Click a row to open it in Predict.</p>
     </div>
-    <p class="foot-note">P(over) for the market is the vig-free consensus from <code>match_lines.py</code>. A model's call is the side it gives more than 50%. Lines settle once the game is in the box scores (<code>setup_data.py</code>, then <code>match_lines.py</code>). Course project about uncertainty, not betting advice.</p>
-  </section>
 
-  <!-- EXPERIMENTAL -->
-  <section class="view" id="view-experimental" hidden>
-    <div class="view-head">
-      <div>
-        <h1>Experimental</h1>
-        <p class="sub">Variants of the LSTM's P(over) next to the originals, on the same logged lines. Nothing here changes the models or the Bets tab. From <code>experimental.py</code>.</p>
+    <details class="panel more" id="suggest-panel">
+      <summary>Betting simulation <span class="chip">exploratory</span></summary>
+      <div class="sg-tools">
+        <select id="suggest-model" aria-label="Probability used"></select>
+        <div class="seg" role="radiogroup" aria-label="Which lines">
+          <button type="button" role="radio" data-sg="upcoming" aria-checked="true">Upcoming</button>
+          <button type="button" role="radio" data-sg="settled" aria-checked="false">Settled</button>
+        </div>
       </div>
-    </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Settled lines</h2><span class="sub" id="exp-sub"></span></div>
-      <div class="table-wrap"><table class="table" id="exp-summary"><tbody><tr><td><div class="skel" style="height:160px"></div></td></tr></tbody></table></div>
-      <p class="hint">Log loss is the main score here (lower is better; a coin flip is 0.693). Scaling σ keeps the LSTM's mean, so its over/under side and hit rate stay the same and only the probabilities change. Small edges only skips lines, so it has no log loss.</p>
-    </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Walk-forward settings by day</h2><span class="sub">fitted only on lines settled on earlier days</span></div>
-      <div class="table-wrap"><table class="table" id="exp-weights"></table></div>
-    </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Every line</h2><span class="sub" id="exp-count"></span></div>
-      <div class="table-wrap"><table class="table" id="exp-rows"></table></div>
-    </div>
+      <p class="sub" id="suggest-record"></p>
+      <div class="table-wrap"><table class="table" id="suggest-table"></table></div>
+      <p class="empty" id="suggest-empty" hidden></p>
+      <p class="hint">Each book's line and prices are scored with the chosen model's P(over). EV is the expected profit on a $100 stake, and a pick counts only when its EV is above $0. Bold prices are the best available for the pick's side. Each book cell shows its line, then its Over and Under prices.</p>
+    </details>
   </section>
 
   <!-- RUNS -->
@@ -174,38 +160,49 @@
     <div class="view-head">
       <div>
         <h1>Runs</h1>
-        <p class="sub">Validation season results, read from each run folder. Test seasons stay untouched until the final evaluation.</p>
+        <p class="sub">Results on the 2024-25 validation season. The test seasons stay untouched until the final evaluation.</p>
       </div>
       <label class="select-label">Run
         <select id="run-select"></select>
       </label>
     </div>
     <div class="runs-grid">
-      <div class="panel span-2">
-        <div class="panel-head"><h2>Validation metrics</h2><a class="proof" id="metrics-proof" target="_blank"></a></div>
-        <div class="table-wrap"><table class="table" id="metrics-table"><tbody><tr><td><div class="skel" style="height:96px"></div></td></tr></tbody></table></div>
-        <p class="hint">NLL is the main metric. Hit rate is against the proxy line (10-game average rounded to 0.5), not real lines.</p>
-      </div>
-      <div class="panel">
-        <div class="panel-head"><h2>Learning curve</h2><a class="proof" id="curve-proof" target="_blank"></a></div>
-        <div class="chart" id="curve"></div>
-      </div>
-      <div class="panel">
-        <div class="panel-head"><h2>Calibration</h2><span class="sub" id="calib-sub"></span></div>
-        <div class="chart" id="calib"></div>
-      </div>
       <div class="panel">
         <div class="panel-head"><h2>σ by scoring level</h2><span class="sub" id="sigma-sub"></span></div>
         <div class="chart" id="sigma"></div>
       </div>
       <div class="panel">
-        <div class="panel-head"><h2>By scorer tier</h2></div>
-        <div class="table-wrap"><table class="table" id="tier-table"></table></div>
+        <div class="panel-head"><h2>Calibration</h2><span class="sub" id="calib-sub"></span></div>
+        <div class="chart" id="calib"></div>
       </div>
       <div class="panel span-2">
-        <div class="panel-head"><h2>Run record</h2></div>
-        <dl class="facts facts-wide" id="params"></dl>
+        <div class="panel-head"><h2>Validation metrics</h2><a class="proof" id="metrics-proof" target="_blank"></a></div>
+        <div class="table-wrap"><table class="table" id="metrics-table"><tbody><tr><td><div class="skel" style="height:96px"></div></td></tr></tbody></table></div>
+        <dl class="terms">
+          <div><dt>Log loss (NLL)</dt><dd>How much probability the model gave to the points that actually happened. The main score.</dd></div>
+          <div><dt>Calibration error (ECE)</dt><dd>Gap between stated P(over) and how often it went over.</dd></div>
+          <div><dt>Average miss (MAE)</dt><dd>Points between μ and the actual score.</dd></div>
+          <div><dt>Hit rate</dt><dd>Right side of the proxy line (10-game average), not real lines.</dd></div>
+        </dl>
+        <p class="hint">Lower is better for the first three. The dot marks the best model in each column.</p>
       </div>
+      <details class="panel more span-2" id="run-details">
+        <summary>Run details: learning curve, scorer tiers, run record</summary>
+        <div class="runs-grid">
+          <div>
+            <div class="panel-head"><h3>Learning curve</h3><a class="proof" id="curve-proof" target="_blank"></a></div>
+            <div class="chart" id="curve"></div>
+          </div>
+          <div>
+            <div class="panel-head"><h3>By scorer tier</h3></div>
+            <div class="table-wrap"><table class="table" id="tier-table"></table></div>
+          </div>
+          <div class="span-2">
+            <div class="panel-head"><h3>Run record</h3></div>
+            <dl class="facts facts-wide" id="params"></dl>
+          </div>
+        </div>
+      </details>
     </div>
   </section>
 
@@ -214,16 +211,20 @@
     <div class="view-head">
       <div>
         <h1>Pipeline</h1>
-        <p class="sub">Each station is checked against the files on disk. Planned stations show no numbers until they have runs.</p>
+        <p class="sub">Each step is checked against the files on disk. Hover a step for its script and when it last ran.</p>
       </div>
     </div>
     <div class="panel">
+      <div class="panel-head"><h2>Steps</h2></div>
       <ol class="line-map" id="line-map"><li class="skel" style="grid-column:1/-1;height:120px"></li></ol>
     </div>
     <div class="panel">
       <div class="panel-head"><h2>Data exploration</h2><span class="sub">figures/, training seasons only</span></div>
-      <pre class="summary" id="eda-summary"></pre>
       <div class="gallery" id="gallery"></div>
+      <details class="more">
+        <summary>Raw summary numbers</summary>
+        <pre class="summary" id="eda-summary"></pre>
+      </details>
     </div>
   </section>
 

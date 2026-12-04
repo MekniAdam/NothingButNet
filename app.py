@@ -149,7 +149,7 @@ def view_status():
         step("injury", "Injury temperature on σ", "lstm.py --arm injury",
              "built" if inj_run else "ready",
              inj_run.name if inj_run else "code ready; no run yet", None),
-        step("news", "News temperature on σ (GDELT + DistilBERT)", "news.py",
+        step("news", "News temperature on σ (Google News + DistilBERT)", "news.py",
              "built" if news_games else "ready",
              f"{news_games} team-games with headlines" if news_games else "code ready; run news.py fetch, then build"),
         step("experiment", "Controlled experiment: base vs +injury vs +news", "temperature_window.py",

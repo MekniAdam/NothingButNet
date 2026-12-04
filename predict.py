@@ -16,7 +16,17 @@ app.py uses this, but it also runs on its own:
 
 Reads: data/clean/players_features.parquet, data/clean/team_features.parquet,
        data/raw/schedule/, models/baseline_*.pkl, models/lstm.pt
+
+Which LSTM: models/lstm.pt by default. NBN_LSTM picks others, comma-separated for a
+seed ensemble (their Gaussians are combined by moment matching: mean of the means,
+variance of the mixture), e.g.
+    NBN_LSTM=lstm_best_s1.pt,lstm_best_s2.pt python stacker.py
+Models trained with --dist log are converted to a Gaussian in points the same way.
+Models trained with --features plus work for played games only (the extra context
+features of an upcoming game aren't rebuilt here).
 """
+
+import os
 
 import argparse
 from pathlib import Path
@@ -27,6 +37,7 @@ import pandas as pd
 import torch
 from scipy.stats import norm
 
+from extra_features import add_extra_features
 from lstm import PropLSTM, build_sequences, scale
 from split import DATA, FEATURES, LINE, VAL_SEASON, split_name, usable_mask
 
@@ -59,6 +70,25 @@ class Predictor:
         df = pd.read_parquet(DATA)
         df = df.sort_values(["PLAYER_ID", "GAME_DATE"]).reset_index(drop=True)
         df["GAMES_PLAYED_LOG"] = np.log1p(df["GAMES_PLAYED"])
+
+        # LSTM(s): weights plus the scaling stats from their training run (don't refit these)
+        self.members = []
+        for name in os.environ.get("NBN_LSTM", "lstm.pt").split(","):
+            path = Path(name.strip())
+            path = path if path.is_absolute() or path.exists() else MODEL_DIR / path
+            ckpt = torch.load(path, map_location="cpu", weights_only=False)
+            cfg = ckpt["config"]
+            if cfg.get("TEMP_COLS"):
+                raise ValueError(f"{path.name}: temperature-arm models aren't supported here")
+            net = PropLSTM(len(cfg["SEQ_COLS"]) + 1, len(cfg["CTX_COLS"]), hidden=cfg["HIDDEN"],
+                           dropout=cfg.get("DROPOUT", 0.1), layers=cfg.get("LAYERS", 1))
+            net.load_state_dict(ckpt["state_dict"])
+            net.eval()
+            self.members.append({"name": path.name, "cfg": cfg, "stats": ckpt["stats"], "net": net})
+        self.cfg, self.stats, self.lstm = (self.members[0][k] for k in ("cfg", "stats", "net"))
+        needed = {c for m in self.members for c in m["cfg"]["SEQ_COLS"] + m["cfg"]["CTX_COLS"]}
+        if needed - set(df.columns):
+            df = add_extra_features(df)                         # --features plus models
         self.df = df
         self.by_player = df.groupby("PLAYER_ID").indices        # player -> row positions
 
@@ -76,20 +106,13 @@ class Predictor:
         self.base_model, self.base_sigma = saved["model"], float(saved["sigma"])
         self.base_scaler = joblib.load(MODEL_DIR / "baseline_scaler.pkl")
 
-        # LSTM: weights plus the scaling stats from its training run (don't refit these)
-        ckpt = torch.load(MODEL_DIR / "lstm.pt", map_location="cpu", weights_only=False)
-        self.cfg, self.stats = ckpt["config"], ckpt["stats"]
-        self.lstm = PropLSTM(len(self.cfg["SEQ_COLS"]) + 1, len(self.cfg["CTX_COLS"]),
-                             hidden=self.cfg["HIDDEN"])
-        self.lstm.load_state_dict(ckpt["state_dict"])
-        self.lstm.eval()
-
         self._predict_all_rows()
 
     # ------------------------------------------------------------------ model calls
-    def _lstm_forward(self, seq_raw, ctx_raw):
+    def _lstm_forward(self, seq_raw, ctx_raw, member=None, native=False):
         """Raw (unscaled) inputs -> (mu, sigma) in points, using the checkpoint's stats."""
-        st = self.stats
+        member = member or self.members[0]
+        st, net = member["stats"], member["net"]
         has_game = ~np.isnan(seq_raw[:, :, :1])
         seq = np.concatenate([scale(seq_raw, st["seq_mean"], st["seq_std"]),
                               has_game.astype(np.float32)], axis=2)
@@ -97,13 +120,25 @@ class Predictor:
         mus, sigmas = [], []
         with torch.no_grad():
             for i in range(0, len(seq), 8192):
-                mu, sigma = self.lstm(torch.from_numpy(seq[i:i + 8192]),
-                                      torch.from_numpy(ctx[i:i + 8192]))
+                mu, sigma = net(torch.from_numpy(seq[i:i + 8192]),
+                                torch.from_numpy(ctx[i:i + 8192]))
                 mus.append(mu.numpy())
                 sigmas.append(sigma.numpy())
         mu = np.concatenate(mus) * st["y_std"] + st["y_mean"]
         sigma = np.concatenate(sigmas) * st["y_std"]          # sigma scales too
+        if native:                                            # the model's own units
+            return mu, sigma
+        if member["cfg"].get("DIST") == "log":                # log(1 + pts) -> moments in points
+            mu, sigma = (np.exp(mu + sigma ** 2 / 2) - 1,
+                         np.sqrt((np.exp(sigma ** 2) - 1) * np.exp(2 * mu + sigma ** 2)))
         return mu, sigma
+
+    def _ensemble(self, seqs_ctxs):
+        """One (mu, sigma) per member -> one Gaussian with the mixture's mean and variance."""
+        outs = [self._lstm_forward(s, c, m) for m, (s, c) in zip(self.members, seqs_ctxs)]
+        mus, sigs = np.array([o[0] for o in outs]), np.array([o[1] for o in outs])
+        mu = mus.mean(axis=0)
+        return mu, np.sqrt((sigs ** 2 + mus ** 2).mean(axis=0) - mu ** 2), outs
 
     def _baseline_forward(self, X):
         X = pd.DataFrame(X, columns=FEATURES)
@@ -112,8 +147,11 @@ class Predictor:
     def _predict_all_rows(self):
         """Predict every played game at startup, with the same inputs as lstm.py and baseline.py."""
         df = self.df
-        seq_raw = build_sequences(df)       # previous SEQ_LEN games per row (uses lstm.SEQ_COLS)
-        mu, sig = self._lstm_forward(seq_raw, df[self.cfg["CTX_COLS"]].to_numpy(float))
+        inputs = [(build_sequences(df, m["cfg"]["SEQ_COLS"], m["cfg"]["SEQ_LEN"]),   # previous games
+                   df[m["cfg"]["CTX_COLS"]].to_numpy(float)) for m in self.members]
+        mu, sig, self.member_preds = self._ensemble(inputs)
+        self.member_native = [self._lstm_forward(s, c, m, native=True)       # for ensemble.py
+                              for m, (s, c) in zip(self.members, inputs)]
         df["MU_LSTM"], df["SIG_LSTM"] = mu, sig
 
         ok = df[FEATURES].notna().all(axis=1).to_numpy()
@@ -257,7 +295,18 @@ class Predictor:
 
     def _upcoming(self, rows, game_id, line):
         row, seq, g, teams, hist = self.build_upcoming_row(rows, game_id)
-        mu_l, sig_l = self._lstm_forward(seq[None], np.array([[row[c] for c in self.cfg["CTX_COLS"]]], float))
+        inputs = []
+        for m in self.members:
+            missing = [c for c in m["cfg"]["CTX_COLS"] if c not in row]
+            if missing:
+                raise ValueError(f"{m['name']} needs {missing} for upcoming games; "
+                                 "use a --features base model for those")
+            n, cols = m["cfg"]["SEQ_LEN"], m["cfg"]["SEQ_COLS"]
+            s = hist[cols].to_numpy(np.float32)[-n:]
+            if len(s) < n:
+                s = np.vstack([np.full((n - len(s), len(cols)), np.nan, np.float32), s])
+            inputs.append((s[None], np.array([[row[c] for c in m["cfg"]["CTX_COLS"]]], float)))
+        mu_l, sig_l, _ = self._ensemble(inputs)
         mu_b = None
         if all(not pd.isna(row[f]) for f in FEATURES):
             mu_b = float(self._baseline_forward([[row[f] for f in FEATURES]])[0])

@@ -15,6 +15,11 @@ from the same consensus lines next to the original, so the two can be compared:
   blend        w * lstm_cal + (1 - w) * market. w is refitted before each game day on
                the lines settled on earlier days only (walk-forward), by log loss.
                Until MIN_PRIOR earlier lines exist, w = DEFAULT_W.
+  anchored     LSTM mean pulled toward the market line: mu' = line + k * (mu - line),
+               with the validation-calibrated sigma. k is refitted before each game day
+               on the lines settled on earlier days only (walk-forward), by log loss.
+               k = 1 is the LSTM as is, k = 0 ignores it (P(over) = 50% at the line).
+               Until MIN_PRIOR earlier lines exist, k = 1.
   small_edge   Takes lstm_cal's side only when it is within MAX_EDGE of the market,
                otherwise no pick. MAX_EDGE was chosen after looking at these lines,
                so treat this one as exploratory.
@@ -33,6 +38,7 @@ MIN_PRIOR = 100          # settled lines needed before the blend weight is fitte
 DEFAULT_W = 0.5          # blend weight until then
 W_GRID = np.round(np.arange(0, 1.0001, 0.05), 2)
 S_GRID = np.round(np.arange(0.8, 6.0001, 0.05), 2)   # sigma factors tried for lstm_lines
+K_GRID = np.round(np.arange(0, 1.0001, 0.05), 2)     # anchored: share of (mu - line) kept
 MAX_EDGE = 0.10          # small_edge: largest |lstm_cal - market| that still gets a pick
 
 
@@ -67,6 +73,12 @@ def best_s(line, mu, sigma, y):
     return float(S_GRID[int(np.argmin(losses))])
 
 
+def best_k(line, mu, sigma, y):
+    from scipy.stats import norm
+    losses = [log_loss(1 - norm.cdf(line, line + k * (mu - line), sigma), y) for k in K_GRID]
+    return float(K_GRID[int(np.argmin(losses))])
+
+
 def build(bets, pred):
     """bets: app.view_bets() output. Adds the experimental columns and a summary table."""
     from scipy.stats import norm
@@ -84,15 +96,18 @@ def build(bets, pred):
     df["y"] = (df["result"] == "over").astype(float)
 
     # walk-forward sigma factor and blend weight, one of each per game day
-    weights, df["w"], df["s_lines"] = [], np.nan, np.nan
+    weights, df["w"], df["s_lines"], df["k"] = [], np.nan, np.nan, np.nan
     for day in sorted(df["day"].unique()):
         prior = df[df["settled"] & (df["day"] < day)]
         fitted = len(prior) >= MIN_PRIOR
         w = best_w(prior["lstm_cal"], prior["p_market"], prior["y"]) if fitted else DEFAULT_W
         k = best_s(prior["line"], prior["mu"], prior["sigma"], prior["y"]) if fitted else s
-        weights.append({"day": day, "w": w, "s": k, "fitted_on": int(len(prior)), "default": not fitted})
-        df.loc[df["day"] == day, ["w", "s_lines"]] = w, k
+        a = best_k(prior["line"], prior["mu"], prior["sigma"] * s, prior["y"]) if fitted else 1.0
+        weights.append({"day": day, "w": w, "s": k, "k": a, "fitted_on": int(len(prior)), "default": not fitted})
+        df.loc[df["day"] == day, ["w", "s_lines", "k"]] = w, k, a
     df["lstm_lines"] = 1 - norm.cdf(df["line"], df["mu"], df["sigma"] * df["s_lines"])
+    df["mu_anchored"] = df["line"] + df["k"] * (df["mu"] - df["line"])
+    df["anchored"] = 1 - norm.cdf(df["line"], df["mu_anchored"], df["sigma"] * s)
     df["blend"] = df["w"] * df["lstm_cal"] + (1 - df["w"]) * df["p_market"]
     df["small_edge"] = np.where((df["lstm_cal"] - df["p_market"]).abs() <= MAX_EDGE, df["lstm_cal"], np.nan)
 
@@ -103,6 +118,7 @@ def build(bets, pred):
         ("baseline", "Baseline (original)", "As in the Bets tab"),
         ("lstm_cal", "LSTM, calibrated σ", f"σ × {s:.2f}, fitted on {VAL_SEASON}"),
         ("lstm_lines", "LSTM, σ fitted on lines", "σ factor refitted each day on earlier days"),
+        ("anchored", "LSTM anchored to the line", "μ pulled toward the line, share refitted each day"),
         ("blend", "LSTM + market blend", "Weight refitted each day on earlier days"),
         ("small_edge", "LSTM, small edges only", f"Pick only within {MAX_EDGE * 100:.0f} pp of market (exploratory)"),
     ]
@@ -111,15 +127,17 @@ def build(bets, pred):
         if key not in st:
             continue
         m = st[st[key].notna()]
-        wins = int(((m[key] > 0.5) == (m["y"] == 1)).sum())
-        summary.append({"key": key, "label": label, "note": note, "picks": int(len(m)),
+        pk = m[m[key] != 0.5]                     # exactly 50% takes no side, so it isn't a pick
+        wins = int(((pk[key] > 0.5) == (pk["y"] == 1)).sum())
+        summary.append({"key": key, "label": label, "note": note, "picks": int(len(pk)),
                         "of": int(len(st)), "wins": wins,
-                        "hit": wins / len(m) if len(m) else None,
+                        "hit": wins / len(pk) if len(pk) else None,
                         # log loss only where every settled line has a probability
                         "log_loss": log_loss(m[key], m["y"]) if len(m) == len(st) and len(m) else None})
 
     keep = ["player_id", "game_id", "name", "matchup", "tipoff_utc", "day", "line", "p_market",
-            "lstm", "lstm_cal", "lstm_lines", "blend", "small_edge", "w", "s_lines", "result", "pts"]
+            "lstm", "lstm_cal", "lstm_lines", "anchored", "mu_anchored", "blend", "small_edge", "w", "s_lines", "k",
+            "result", "pts"]
     rows = df[[c for c in keep if c in df]].to_dict("records")
     return {"sigma": {"scale": s, "n_val": n_val, "nll_before": nll_before, "nll_after": nll_after,
                       "season": VAL_SEASON},
@@ -138,6 +156,6 @@ if __name__ == "__main__":
         hit = f"{r['hit']:.3f}" if r["hit"] is not None else "-"
         ll = f"{r['log_loss']:.4f}" if r["log_loss"] is not None else "-"
         print(f"{r['label']:<26}{r['picks']:>8}{r['wins']:>7}{hit:>8}{ll:>10}")
-    print("\nwalk-forward blend weight (w) and sigma factor (s) by day:")
+    print("\nwalk-forward blend weight (w), sigma factor (s) and anchor share (k) by day:")
     for w in out["weights"]:
-        print(f"  {w['day']}  w={w['w']:.2f}  s={w['s']:.2f}  " + ("(default)" if w["default"] else f"(fitted on {w['fitted_on']} lines)"))
+        print(f"  {w['day']}  w={w['w']:.2f}  s={w['s']:.2f}  k={w['k']:.2f}  " + ("(default)" if w["default"] else f"(fitted on {w['fitted_on']} lines)"))

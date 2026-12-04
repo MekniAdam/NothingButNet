@@ -1,20 +1,21 @@
 """
 Fetches headlines before tip-off and turns them into features for the news arm.
 
-GDELT's free DOC API only goes back about 3 months and allows one request every
-5 seconds, so there's only news for current-season games, not the 2016-2024
-training seasons. That's why the news arm runs in temperature_window.py
-instead of lstm.py.
+The source is Google News RSS by default (--source google). GDELT's DOC API
+(--source gdelt) was the first source, but it refused most requests and returned
+0 articles on many days, so it couldn't cover the games with logged lines.
+Neither source reaches back to the 2016-2024 training seasons, which is why the
+news arm runs in temperature_window.py instead of lstm.py.
 
     python news.py fetch            # headlines for recent games + today's games
     python news.py build            # DistilBERT embeddings + per-game features
 
-fetch: for each game and each team, asks GDELT for English articles mentioning
-  the team name (e.g. "Charlotte Hornets") from the 24 h before tip-off, up to
-  30 min before. Waits at least 6 s between requests, longer after GDELT
-  refuses one, and stops cleanly if it keeps refusing. Raw JSON is saved to
-  data/news/raw/<GAME_ID>_<TEAM>.json. Finished games are skipped on re-runs,
-  so it can run daily alongside log_lines.py (about 1 minute per 5 games).
+fetch: for each game and each team, searches for English headlines with the
+  team name (e.g. "Charlotte Hornets") published in the 24 h before tip-off, up
+  to 30 min before. Google items that carry only a date (no time) count as seen
+  at the end of that day. Raw JSON is saved to data/news/raw_google/ (GDELT:
+  data/news/raw/) as <GAME_ID>_<TEAM>.json. Finished games are skipped on
+  re-runs, so it can run daily alongside log_lines.py.
 build: embeds each headline with DistilBERT (mean of the last hidden layer,
   768 values) and averages them per team-game. Writes:
     data/news/headlines.parquet       one row per headline (+ embedding)
@@ -22,11 +23,10 @@ build: embeds each headline with DistilBERT (mean of the last hidden layer,
   The first run downloads distilbert-base-uncased (~265 MB) into
   ~/.cache/huggingface.
 
-To avoid leakage, an article only counts if GDELT saw it before tip-off. This
-is checked again in build, not just in the query.
+To avoid leakage, a headline only counts if it was published before tip-off.
+This is checked again in build, not just in the fetch.
 
-GDELT is free and open. Only the headline, URL, domain and time are stored,
-and data/ isn't committed.
+Only the headline, URL, source and time are stored, and data/ isn't committed.
 """
 
 import argparse
@@ -43,7 +43,13 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
 NEWS_DIR = Path(os.environ.get("NBN_NEWS_DIR", ROOT / "data" / "news"))   # can point at test data
-RAW_DIR = NEWS_DIR / "raw"
+# Headline source. "google" (Google News RSS) is the default: GDELT's DOC API refuses most
+# requests and returns 0 articles on many days. Each source keeps its own raw folder.
+SOURCES = {"google": "raw_google", "gdelt": "raw"}
+NEWS_SOURCE = os.environ.get("NBN_NEWS_SOURCE", "google")
+RAW_DIR = NEWS_DIR / SOURCES[NEWS_SOURCE]
+GOOGLE = "https://news.google.com/rss/search"
+GOOGLE_PAUSE_S = 2
 SCHEDULE_DIR = ROOT / "data" / "raw" / "schedule"
 GDELT = "https://api.gdeltproject.org/api/v2/doc/doc"
 
@@ -121,6 +127,46 @@ def query_gdelt(phrase, start, end, session):
         time.sleep(wait)
 
 
+def query_google(phrase, start, end, session):
+    """Google News RSS headlines for an exact phrase, kept only if published in [start, end).
+
+    Some items carry a date but no time (stamped 08:00 GMT, i.e. midnight Pacific). Those
+    could have been published any time that day, so they count as seen 24 h later.
+    """
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    q = f'"{phrase}" after:{(start - timedelta(days=1)):%Y-%m-%d} before:{(end + timedelta(days=1)):%Y-%m-%d}'
+    for wait in [10, 30, 60, None]:
+        try:
+            r = session.get(GOOGLE, params={"q": q, "hl": "en-US", "gl": "US", "ceid": "US:en"}, timeout=30)
+            if r.ok:
+                items = ET.fromstring(r.content).findall(".//item")
+                break
+            text = f"HTTP {r.status_code}"
+        except Exception as e:                      # network error or bad XML
+            text = f"{type(e).__name__}: {e}"
+        if wait is None:
+            raise GdeltRefused(text[:80])
+        print(f"    Google News said: {text[:80]!r}; waiting {wait}s")
+        time.sleep(wait)
+    arts = []
+    for it in items:
+        try:
+            pub = parsedate_to_datetime(it.findtext("pubDate")).astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            continue
+        seen = pub + timedelta(hours=24) if (pub.hour, pub.minute, pub.second) == (8, 0, 0) else pub
+        if not (start <= seen < end):
+            continue
+        src = (it.findtext("source") or "").strip()
+        title = (it.findtext("title") or "").strip()
+        if src and title.endswith(f" - {src}"):
+            title = title[: -len(src) - 3]
+        arts.append({"title": title, "url": it.findtext("link"), "domain": src,
+                     "seendate": seen.strftime("%Y%m%dT%H%M%SZ"), "published": pub.isoformat()})
+    return arts
+
+
 def fetch(args):
     import requests
     RAW_DIR.mkdir(parents=True, exist_ok=True)
@@ -152,7 +198,10 @@ def fetch(args):
         arts = None
         while arts is None:
             try:
-                arts, refusals = query_gdelt(r["PHRASE"], start, end, session)
+                if NEWS_SOURCE == "google":
+                    arts, refusals = query_google(r["PHRASE"], start, end, session), 0
+                else:
+                    arts, refusals = query_gdelt(r["PHRASE"], start, end, session)
             except GdeltRefused as e:
                 if not args.keep_going:
                     print(f"GDELT kept refusing for ~17 min ({e}). Stopping here; saved games are kept, "
@@ -167,11 +216,13 @@ def fetch(args):
             break
         # Refused first: slow down. Went straight through: speed back up a little.
         pause = min(pause * 2, MAX_PAUSE_S) if refusals else max(PAUSE_S, pause * 0.8)
+        if NEWS_SOURCE == "google":
+            pause = GOOGLE_PAUSE_S
         path.write_text(json.dumps({
             "GAME_ID": r["GAME_ID"], "TEAM_ID": int(r["TEAM_ID"]), "TRICODE": r["TRICODE"],
             "phrase": r["PHRASE"], "tipoff": r["TIPOFF"].isoformat(),
             "window_start": start.isoformat(), "window_end": end.isoformat(),
-            "fetched_at": now.isoformat(), "articles": arts}))
+            "fetched_at": now.isoformat(), "source": NEWS_SOURCE, "articles": arts}))
         done += 1
         print(f"  {r['TIPOFF']:%Y-%m-%d} {r['TRICODE']:<3} {len(arts):3d} articles"
               f"   (next request in {pause:.0f}s)")
@@ -285,7 +336,8 @@ def player_mentions(rows, headlines):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="GDELT headlines -> news features")
+    global NEWS_SOURCE, RAW_DIR
+    ap = argparse.ArgumentParser(description="Pre-game headlines (Google News or GDELT) -> news features")
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fetch", help="download headlines before each recent tip-off")
     f.add_argument("--since", help="first game date (default: GDELT's ~3-month window)")
@@ -294,7 +346,11 @@ def main():
     f.add_argument("--keep-going", action="store_true",
                    help="never give up on refusals: rest 15 min and retry until every game is fetched")
     sub.add_parser("build", help="embed headlines and build per-game features")
+    ap.add_argument("--source", choices=list(SOURCES), default=NEWS_SOURCE,
+                    help=f"headline source (default {NEWS_SOURCE}); each keeps its own raw folder")
     args = ap.parse_args()
+    NEWS_SOURCE, RAW_DIR = args.source, NEWS_DIR / SOURCES[args.source]
+    print(f"source: {NEWS_SOURCE} ({RAW_DIR})")
     {"fetch": fetch, "build": build}[args.cmd](args)
 
 

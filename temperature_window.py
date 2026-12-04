@@ -164,6 +164,8 @@ def main():
     ap.add_argument("--lr", type=float, default=0.01)
     ap.add_argument("--wd", type=float, default=1e-3, help="weight decay (small data: keep the head simple)")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--min-fit-dates", type=int, default=5,
+                    help="game days needed before the cutoff (lower only when news is scarce; results get noisier)")
     args = ap.parse_args()
 
     run_dir = start_run("temp_window", vars(args))
@@ -173,7 +175,7 @@ def main():
     fit_m = (df["GAME_DATE"] < cutoff).to_numpy()
     eval_m = ~fit_m
     fit_dates = np.sort(df.loc[fit_m, "GAME_DATE"].unique())
-    if len(fit_dates) < 5 or eval_m.sum() == 0:
+    if len(fit_dates) < args.min_fit_dates or eval_m.sum() == 0:
         raise SystemExit(f"not enough dates around the cutoff {cutoff:%Y-%m-%d}: "
                          f"{len(fit_dates)} fit dates, {eval_m.sum()} eval rows")
     stop_from = fit_dates[int(len(fit_dates) * 0.8)]
