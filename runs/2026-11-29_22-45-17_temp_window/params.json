@@ -1,0 +1,25 @@
+{
+  "run": "2026-11-29_22-45-17_temp_window",
+  "script": "temperature_window.py",
+  "command": "temperature_window.py --cutoff 2026-11-13 --min-fit-dates 2",
+  "started": "2026-11-29T22:45:17",
+  "git_commit": "307bcdf-dirty",
+  "versions": {
+    "python": "3.12.16",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "sklearn": "1.9.1",
+    "torch": "2.15.0"
+  },
+  "params": {
+    "season": "2026-27",
+    "cutoff": "2026-11-13",
+    "pca": 8,
+    "epochs": 500,
+    "patience": 30,
+    "lr": 0.01,
+    "wd": 0.001,
+    "seed": 42,
+    "min_fit_dates": 2
+  }
+}

@@ -1,0 +1,9 @@
+run folder: runs/2026-12-01_16-55-00_ensemble
+validation rows (2024-25): 26,882
+
+lstm.pt                            MAE=4.607  NLL=3.1561  hit= 56.4%  ECE=0.049
+
+ENSEMBLE of 1                      MAE=4.607  NLL=3.1561  hit= 56.4%  ECE=0.049
+
+average single member: MAE=4.607  NLL=3.1561  ECE=0.049
+metrics saved to runs/2026-12-01_16-55-00_ensemble/metrics.json

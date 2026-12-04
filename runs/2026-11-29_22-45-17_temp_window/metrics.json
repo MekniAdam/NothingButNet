@@ -1,0 +1,115 @@
+{
+  "rows": {
+    "fit": 311,
+    "eval": 201
+  },
+  "cutoff": "2026-11-13",
+  "features": {
+    "base": [],
+    "injury": [
+      "OWN_MISSED",
+      "MATES_OUT",
+      "MATES_OUT_MIN"
+    ],
+    "news": [
+      "LOG_ARTICLES",
+      "PLAYER_MENTIONS",
+      "PLAYER_INJ_MENTIONS",
+      "NEWS_PC1",
+      "NEWS_PC2",
+      "NEWS_PC3",
+      "NEWS_PC4",
+      "NEWS_PC5",
+      "NEWS_PC6",
+      "NEWS_PC7",
+      "NEWS_PC8"
+    ],
+    "injury+news": [
+      "OWN_MISSED",
+      "MATES_OUT",
+      "MATES_OUT_MIN",
+      "LOG_ARTICLES",
+      "PLAYER_MENTIONS",
+      "PLAYER_INJ_MENTIONS",
+      "NEWS_PC1",
+      "NEWS_PC2",
+      "NEWS_PC3",
+      "NEWS_PC4",
+      "NEWS_PC5",
+      "NEWS_PC6",
+      "NEWS_PC7",
+      "NEWS_PC8"
+    ]
+  },
+  "eval": {
+    "linear regression": {
+      "mae": 4.91226392787464,
+      "nll": 3.264237859021144,
+      "hit_rate": 0.5794871794871795,
+      "ece": 0.028867160522657257
+    },
+    "base": {
+      "mae": 4.857019661378824,
+      "nll": 3.1717129746890826,
+      "hit_rate": 0.6102564102564103,
+      "ece": 0.05011227794525919
+    },
+    "injury": {
+      "mae": 4.857019661378824,
+      "nll": 3.174106838704683,
+      "hit_rate": 0.6102564102564103,
+      "ece": 0.045670864221459724
+    },
+    "news": {
+      "mae": 4.857019661378824,
+      "nll": 3.1755024371948486,
+      "hit_rate": 0.6102564102564103,
+      "ece": 0.045146551100318524
+    },
+    "injury+news": {
+      "mae": 4.857019661378824,
+      "nll": 3.17371853824451,
+      "hit_rate": 0.6102564102564103,
+      "ece": 0.045674934131317915
+    }
+  },
+  "fit_info": {
+    "injury": {
+      "epochs": 31,
+      "best_stop_nll": 3.213646411895752
+    },
+    "news": {
+      "epochs": 31,
+      "best_stop_nll": 3.2176566123962402
+    },
+    "injury+news": {
+      "epochs": 31,
+      "best_stop_nll": 3.2086939811706543
+    }
+  },
+  "temperature": {
+    "base": {
+      "median": 1.0,
+      "p10": 1.0,
+      "p90": 1.0
+    },
+    "injury": {
+      "median": 0.9651062488555908,
+      "p10": 0.9593669176101685,
+      "p90": 0.9735894799232483
+    },
+    "news": {
+      "median": 0.9603959918022156,
+      "p10": 0.9603959918022156,
+      "p90": 0.9603959918022156
+    },
+    "injury+news": {
+      "median": 0.972292423248291,
+      "p10": 0.9601753950119019,
+      "p90": 0.9780210256576538
+    }
+  },
+  "real_lines": {
+    "rows": 0
+  }
+}

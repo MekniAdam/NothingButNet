@@ -1,0 +1,53 @@
+{
+  "run": "2026-12-01_16-27-53_lstm_sw06_s42",
+  "script": "lstm.py",
+  "command": "lstm.py --frac 0.3 --seed 42 --epochs 30 --tag sw06_s42 --hidden 256",
+  "started": "2026-12-01T16:27:53",
+  "git_commit": "307bcdf-dirty",
+  "versions": {
+    "python": "3.12.16",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "sklearn": "1.9.1",
+    "torch": "2.15.0"
+  },
+  "params": {
+    "SEQ_LEN": 10,
+    "SEQ_COLS": [
+      "PTS",
+      "MIN",
+      "FGA",
+      "FTA",
+      "HOME",
+      "REST_DAYS"
+    ],
+    "CTX_COLS": [
+      "HOME",
+      "REST_DAYS",
+      "B2B",
+      "GAMES_PLAYED_LOG",
+      "OPP_PTS_ALLOWED_ROLL10",
+      "OPP_PACE_ROLL10",
+      "OPP_DEF_RTG_ROLL10"
+    ],
+    "HIDDEN": 256,
+    "LAYERS": 1,
+    "DROPOUT": 0.1,
+    "BATCH": 512,
+    "LR": 0.001,
+    "WEIGHT_DECAY": 0.0,
+    "SCHEDULER": false,
+    "DIST": "gaussian",
+    "FEATURES": "base",
+    "MAX_EPOCHS": 30,
+    "PATIENCE": 3,
+    "seed": 42,
+    "frac": 0.3,
+    "arm": "base",
+    "TEMP_COLS": [],
+    "split": {
+      "train": "<= 2023-24",
+      "val": "2024-25"
+    }
+  }
+}

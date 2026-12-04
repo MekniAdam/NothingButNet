@@ -1,0 +1,64 @@
+{
+  "run": "2026-12-01_16-40-04_lstm_best_log_s1",
+  "script": "lstm.py",
+  "command": "lstm.py --features plus --seq-len 20 --dist log --seed 1 --tag best_log_s1",
+  "started": "2026-12-01T16:40:04",
+  "git_commit": "307bcdf-dirty",
+  "versions": {
+    "python": "3.12.16",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "sklearn": "1.9.1",
+    "torch": "2.15.0"
+  },
+  "params": {
+    "SEQ_LEN": 20,
+    "SEQ_COLS": [
+      "PTS",
+      "MIN",
+      "FGA",
+      "FTA",
+      "HOME",
+      "REST_DAYS",
+      "FG3A",
+      "AST",
+      "TOV",
+      "PLUS_MINUS",
+      "USG_SHARE"
+    ],
+    "CTX_COLS": [
+      "HOME",
+      "REST_DAYS",
+      "B2B",
+      "GAMES_PLAYED_LOG",
+      "OPP_PTS_ALLOWED_ROLL10",
+      "OPP_PACE_ROLL10",
+      "OPP_DEF_RTG_ROLL10",
+      "USG_ROLL10",
+      "PTS_SEASON_AVG",
+      "MIN_SEASON_AVG",
+      "OWN_MISSED",
+      "MATES_OUT",
+      "MATES_OUT_MIN"
+    ],
+    "HIDDEN": 128,
+    "LAYERS": 1,
+    "DROPOUT": 0.1,
+    "BATCH": 512,
+    "LR": 0.001,
+    "WEIGHT_DECAY": 0.0,
+    "SCHEDULER": false,
+    "DIST": "log",
+    "FEATURES": "plus",
+    "MAX_EPOCHS": 30,
+    "PATIENCE": 3,
+    "seed": 1,
+    "frac": 1.0,
+    "arm": "base",
+    "TEMP_COLS": [],
+    "split": {
+      "train": "<= 2023-24",
+      "val": "2024-25"
+    }
+  }
+}

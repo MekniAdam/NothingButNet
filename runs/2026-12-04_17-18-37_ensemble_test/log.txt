@@ -1,0 +1,15 @@
+run folder: runs/2026-12-04_17-18-37_ensemble_test
+test rows (2025-26 onward): 33,447
+
+baseline (linear, fixed sigma)     MAE=4.597  NLL=3.2070  hit= 54.9%  ECE=0.057
+
+lstm_best_log_s1.pt                MAE=4.522  NLL=3.0865  hit= 58.1%  ECE=0.051
+lstm_best_log_s2.pt                MAE=4.563  NLL=3.0880  hit= 57.4%  ECE=0.060
+lstm_best_log_s3.pt                MAE=4.495  NLL=3.0864  hit= 58.2%  ECE=0.041
+lstm_best_log_s4.pt                MAE=4.527  NLL=3.0879  hit= 57.8%  ECE=0.048
+lstm_best_log_s5.pt                MAE=4.534  NLL=3.0864  hit= 58.0%  ECE=0.055
+
+ENSEMBLE of 5                      MAE=4.520  NLL=3.0837  hit= 57.9%  ECE=0.051
+
+average single member: MAE=4.528  NLL=3.0871  ECE=0.051
+metrics saved to runs/2026-12-04_17-18-37_ensemble_test/metrics.json

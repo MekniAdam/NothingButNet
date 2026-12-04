@@ -1,0 +1,13 @@
+run folder: runs/2026-12-01_16-53-32_ensemble
+validation rows (2024-25): 26,882
+
+lstm_best_g_s1.pt                  MAE=4.565  NLL=3.1458  hit= 57.8%  ECE=0.052
+lstm_best_g_s2.pt                  MAE=4.597  NLL=3.1445  hit= 56.9%  ECE=0.062
+lstm_best_g_s3.pt                  MAE=4.564  NLL=3.1447  hit= 57.7%  ECE=0.040
+lstm_best_g_s4.pt                  MAE=4.599  NLL=3.1478  hit= 57.0%  ECE=0.064
+lstm_best_g_s5.pt                  MAE=4.574  NLL=3.1437  hit= 57.5%  ECE=0.051
+
+ENSEMBLE of 5                      MAE=4.572  NLL=3.1408  hit= 57.5%  ECE=0.054
+
+average single member: MAE=4.580  NLL=3.1453  ECE=0.054
+metrics saved to runs/2026-12-01_16-53-32_ensemble/metrics.json

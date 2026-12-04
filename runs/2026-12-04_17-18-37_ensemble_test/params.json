@@ -1,0 +1,25 @@
+{
+  "run": "2026-12-04_17-18-37_ensemble_test",
+  "script": "ensemble.py",
+  "command": "ensemble.py --glob lstm_best_log_s*.pt --split test",
+  "started": "2026-12-04T17:18:37",
+  "git_commit": "307bcdf-dirty",
+  "versions": {
+    "python": "3.12.16",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "sklearn": "1.9.1",
+    "torch": "2.15.0"
+  },
+  "params": {
+    "members": [
+      "/Users/mek/Documents/Deep learning/NothingButNet/models/lstm_best_log_s1.pt",
+      "/Users/mek/Documents/Deep learning/NothingButNet/models/lstm_best_log_s2.pt",
+      "/Users/mek/Documents/Deep learning/NothingButNet/models/lstm_best_log_s3.pt",
+      "/Users/mek/Documents/Deep learning/NothingButNet/models/lstm_best_log_s4.pt",
+      "/Users/mek/Documents/Deep learning/NothingButNet/models/lstm_best_log_s5.pt"
+    ],
+    "split": "test",
+    "season": "2025-26 onward"
+  }
+}

@@ -1,0 +1,135 @@
+{
+  "rows": {
+    "fit": 3339,
+    "eval": 1098
+  },
+  "cutoff": "2026-11-21",
+  "features": {
+    "base": [],
+    "injury": [
+      "OWN_MISSED",
+      "MATES_OUT",
+      "MATES_OUT_MIN"
+    ],
+    "news": [
+      "LOG_ARTICLES",
+      "PLAYER_MENTIONS",
+      "PLAYER_INJ_MENTIONS",
+      "NEWS_PC1",
+      "NEWS_PC2",
+      "NEWS_PC3",
+      "NEWS_PC4",
+      "NEWS_PC5",
+      "NEWS_PC6",
+      "NEWS_PC7",
+      "NEWS_PC8"
+    ],
+    "injury+news": [
+      "OWN_MISSED",
+      "MATES_OUT",
+      "MATES_OUT_MIN",
+      "LOG_ARTICLES",
+      "PLAYER_MENTIONS",
+      "PLAYER_INJ_MENTIONS",
+      "NEWS_PC1",
+      "NEWS_PC2",
+      "NEWS_PC3",
+      "NEWS_PC4",
+      "NEWS_PC5",
+      "NEWS_PC6",
+      "NEWS_PC7",
+      "NEWS_PC8"
+    ]
+  },
+  "eval": {
+    "linear regression": {
+      "mae": 4.433532435477278,
+      "nll": 3.1747603654977983,
+      "hit_rate": 0.536150234741784,
+      "ece": 0.07451439702308892
+    },
+    "base": {
+      "mae": 4.378121974551026,
+      "nll": 3.116482056847435,
+      "hit_rate": 0.5577464788732395,
+      "ece": 0.07197360558375288
+    },
+    "injury": {
+      "mae": 4.378121974551026,
+      "nll": 3.117758958200191,
+      "hit_rate": 0.5577464788732395,
+      "ece": 0.07289688066545029
+    },
+    "news": {
+      "mae": 4.378121974551026,
+      "nll": 3.118986054048568,
+      "hit_rate": 0.5577464788732395,
+      "ece": 0.0708088559895778
+    },
+    "injury+news": {
+      "mae": 4.378121974551026,
+      "nll": 3.117443561990447,
+      "hit_rate": 0.5577464788732395,
+      "ece": 0.0722477925092885
+    }
+  },
+  "fit_info": {
+    "injury": {
+      "epochs": 43,
+      "best_stop_nll": 3.1218552589416504
+    },
+    "news": {
+      "epochs": 32,
+      "best_stop_nll": 3.11989688873291
+    },
+    "injury+news": {
+      "epochs": 31,
+      "best_stop_nll": 3.1190147399902344
+    }
+  },
+  "temperature": {
+    "base": {
+      "median": 1.0,
+      "p10": 1.0,
+      "p90": 1.0
+    },
+    "injury": {
+      "median": 0.9888598322868347,
+      "p10": 0.962365448474884,
+      "p90": 1.0152544975280762
+    },
+    "news": {
+      "median": 1.0192856788635254,
+      "p10": 0.9984325766563416,
+      "p90": 1.0477594137191772
+    },
+    "injury+news": {
+      "median": 0.9849212169647217,
+      "p10": 0.9687294960021973,
+      "p90": 0.9965611100196838
+    }
+  },
+  "real_lines": {
+    "rows": 471,
+    "market": {
+      "log_loss": 0.6910909478202784,
+      "brier": 0.24897461229405257
+    },
+    "base": {
+      "log_loss": 0.7130218797257842,
+      "brier": 0.2594622380372507
+    },
+    "injury": {
+      "log_loss": 0.7133231525763335,
+      "brier": 0.2595971655375927
+    },
+    "news": {
+      "log_loss": 0.7124427017028859,
+      "brier": 0.2591902926558023
+    },
+    "injury+news": {
+      "log_loss": 0.7136359167266388,
+      "brier": 0.2597326705196228
+    }
+  }
+}

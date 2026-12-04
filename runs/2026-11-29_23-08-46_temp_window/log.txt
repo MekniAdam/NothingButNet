@@ -1,0 +1,23 @@
+run folder: runs/2026-11-29_23-08-46_temp_window
+rows: 4,437  fit 3,339 (train 2,690, early-stop 649)  eval 1,098 from 2026-11-21
+
+Eval (2026-11-21 onward), proxy line; mu is the same for every arm:
+linear regression      MAE= 4.43  NLL=3.175  hit= 53.6%  ECE=0.075
+LSTM base              MAE= 4.38  NLL=3.116  hit= 55.8%  ECE=0.072
+LSTM injury            MAE= 4.38  NLL=3.118  hit= 55.8%  ECE=0.073
+LSTM news              MAE= 4.38  NLL=3.119  hit= 55.8%  ECE=0.071
+LSTM injury+news       MAE= 4.38  NLL=3.117  hit= 55.8%  ECE=0.072
+
+Learned temperature on eval rows (1 = base sigma):
+  base         median 1.000   10th 1.000   90th 1.000
+  injury       median 0.989   10th 0.962   90th 1.015
+  news         median 1.019   10th 0.998   90th 1.048
+  injury+news  median 0.985   10th 0.969   90th 0.997
+
+Settled REAL lines in the eval window (471 rows), P(over) scores:
+  market       log loss 0.6911   Brier 0.2490
+  base         log loss 0.7130   Brier 0.2595
+  injury       log loss 0.7133   Brier 0.2596
+  news         log loss 0.7124   Brier 0.2592
+  injury+news  log loss 0.7136   Brier 0.2597
+metrics saved to runs/2026-11-29_23-08-46_temp_window/metrics.json

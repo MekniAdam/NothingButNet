@@ -1,0 +1,57 @@
+run folder: runs/sweep_2026-12-01_16-26-02/2026-12-01_16-27-09_lstm_sw04_s42
+device: cpu
+features: base  (6 per past game, 7 context)  dist: gaussian
+arm: base   temperature inputs: none
+train rows: 57,637   val rows: 6,931
+parameters: 78,978
+
+epoch  1  train loss 0.1582  val NLL 3.1580
+epoch  2  train loss 0.0958  val NLL 3.1465
+epoch  3  train loss 0.0931  val NLL 3.1576
+epoch  4  train loss 0.0919  val NLL 3.1535
+epoch  5  train loss 0.0896  val NLL 3.1435
+epoch  6  train loss 0.0887  val NLL 3.1429
+epoch  7  train loss 0.0862  val NLL 3.1412
+epoch  8  train loss 0.0855  val NLL 3.1395
+epoch  9  train loss 0.0852  val NLL 3.1385
+epoch 10  train loss 0.0836  val NLL 3.1411
+epoch 11  train loss 0.0823  val NLL 3.1407
+epoch 12  train loss 0.0826  val NLL 3.1447
+early stopping (val NLL stopped improving)
+
+Validation (2024-25):
+linear regression      MAE= 4.59  NLL=3.211  hit= 56.0%  ECE=0.051
+LSTM                   MAE= 4.50  NLL=3.138  hit= 58.7%  ECE=0.033
+
+By player type:
+  low scorers (<10)  (4,051 rows)
+    linear regression  MAE= 3.79  NLL=3.049  hit= 55.0%  ECE=0.066
+    LSTM               MAE= 3.70  NLL=2.976  hit= 58.5%  ECE=0.057
+  mid (10-20)  (2,020 rows)
+    linear regression  MAE= 5.37  NLL=3.346  hit= 56.4%  ECE=0.042
+    LSTM               MAE= 5.27  NLL=3.305  hit= 58.8%  ECE=0.017
+  high scorers (>20)  (860 rows)
+    linear regression  MAE= 6.51  NLL=3.657  hit= 59.9%  ECE=0.066
+    LSTM               MAE= 6.43  NLL=3.512  hit= 59.8%  ECE=0.034
+
+LSTM sigma (points):
+  low scorers (<10)    median sigma = 4.80
+  mid (10-20)          median sigma = 6.35
+  high scorers (>20)   median sigma = 8.13
+
+By availability:
+  no rotation teammate out  (2,510 rows)
+    linear regression  MAE= 4.57  NLL=3.210  hit= 55.3%  ECE=0.068
+    LSTM               MAE= 4.46  NLL=3.141  hit= 59.0%  ECE=0.045
+  1 teammate out  (2,245 rows)
+    linear regression  MAE= 4.55  NLL=3.203  hit= 55.4%  ECE=0.056
+    LSTM               MAE= 4.47  NLL=3.113  hit= 56.4%  ECE=0.033
+  2+ teammates out  (2,176 rows)
+    linear regression  MAE= 4.66  NLL=3.220  hit= 57.5%  ECE=0.039
+    LSTM               MAE= 4.57  NLL=3.161  hit= 60.8%  ECE=0.034
+  back from 1+ missed games  (967 rows)
+    linear regression  MAE= 3.79  NLL=3.086  hit= 56.1%  ECE=0.064
+    LSTM               MAE= 3.73  NLL=3.003  hit= 59.5%  ECE=0.062
+metrics saved to runs/sweep_2026-12-01_16-26-02/2026-12-01_16-27-09_lstm_sw04_s42/metrics.json
+learning curve saved to 2026-12-01_16-27-09_lstm_sw04_s42/learning_curve.png
+saved to /Users/mek/Documents/Deep learning/NothingButNet/runs/sweep_2026-12-01_16-26-02/models/lstm_sw04_s42.pt

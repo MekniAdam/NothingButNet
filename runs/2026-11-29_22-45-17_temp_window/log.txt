@@ -1,0 +1,18 @@
+run folder: runs/2026-11-29_22-45-17_temp_window
+rows: 512  fit 311 (train 221, early-stop 90)  eval 201 from 2026-11-13
+
+Eval (2026-11-13 onward), proxy line; mu is the same for every arm:
+linear regression      MAE= 4.91  NLL=3.264  hit= 57.9%  ECE=0.029
+LSTM base              MAE= 4.86  NLL=3.172  hit= 61.0%  ECE=0.050
+LSTM injury            MAE= 4.86  NLL=3.174  hit= 61.0%  ECE=0.046
+LSTM news              MAE= 4.86  NLL=3.176  hit= 61.0%  ECE=0.045
+LSTM injury+news       MAE= 4.86  NLL=3.174  hit= 61.0%  ECE=0.046
+
+Learned temperature on eval rows (1 = base sigma):
+  base         median 1.000   10th 1.000   90th 1.000
+  injury       median 0.965   10th 0.959   90th 0.974
+  news         median 0.960   10th 0.960   90th 0.960
+  injury+news  median 0.972   10th 0.960   90th 0.978
+
+No settled real lines in the eval window yet (log_lines.py + match_lines.py).
+metrics saved to runs/2026-11-29_22-45-17_temp_window/metrics.json
